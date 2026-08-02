@@ -199,7 +199,7 @@ function makeLegacyAudioContext() {
   return context;
 }
 
-function makeTouchEvent(targetIsAudioUnlock: boolean) {
+function makeTouchEvent(target: EventTarget) {
   const cancelable = true;
   let defaultPrevented = false;
   const event = {
@@ -209,11 +209,7 @@ function makeTouchEvent(targetIsAudioUnlock: boolean) {
     preventDefault: vi.fn(() => {
       if (cancelable) defaultPrevented = true;
     }),
-    target: {
-      closest: vi.fn((selector: string) => (
-        targetIsAudioUnlock && selector === "[data-dos-audio-unlock]" ? {} : null
-      )),
-    },
+    target,
     touches: [{ clientX: 120, clientY: 80 }],
   };
   return event as unknown as TouchEvent & { defaultPrevented: boolean };
@@ -676,10 +672,11 @@ describe("DosEmulator audio output lifecycle", () => {
     const sendMouseMotion = vi.fn();
     const sendMouseSync = vi.fn();
     const focusCanvas = vi.fn();
+    const canvas = makeCanvas();
     const emulator = Object.assign(
       Object.create(DosEmulatorClass.prototype),
       {
-        canvas: makeCanvas(),
+        canvas,
         ci: {
           sendMouseMotion,
           sendMouseSync,
@@ -699,7 +696,23 @@ describe("DosEmulator audio output lifecycle", () => {
       touchStartedOnCanvas: boolean;
     };
     const unlock = vi.fn();
-    const overlayTouch = makeTouchEvent(true);
+    const dialogControl = { closest: vi.fn(() => null) } as unknown as EventTarget;
+    const dialogTouch = makeTouchEvent(dialogControl);
+
+    emulator.handleTouchEvent(dialogTouch, "down");
+
+    expect(dialogTouch.defaultPrevented).toBe(false);
+    expect(focusCanvas).not.toHaveBeenCalled();
+    expect(sendMouseMotion).not.toHaveBeenCalled();
+    expect(sendMouseSync).not.toHaveBeenCalled();
+    expect(emulator.touchStartedOnCanvas).toBe(false);
+
+    const audioOverlay = {
+      closest: vi.fn((selector: string) => (
+        selector === "[data-dos-audio-unlock]" ? {} : null
+      )),
+    } as unknown as EventTarget;
+    const overlayTouch = makeTouchEvent(audioOverlay);
 
     emulator.handleTouchEvent(overlayTouch, "down");
     if (!overlayTouch.defaultPrevented) unlock();
@@ -709,7 +722,7 @@ describe("DosEmulator audio output lifecycle", () => {
     expect(focusCanvas).not.toHaveBeenCalled();
     expect(sendMouseMotion).not.toHaveBeenCalled();
 
-    const canvasTouch = makeTouchEvent(false);
+    const canvasTouch = makeTouchEvent(canvas);
     emulator.handleTouchEvent(canvasTouch, "down");
 
     expect(canvasTouch.defaultPrevented).toBe(true);

@@ -846,6 +846,7 @@ export class DosEmulator {
     const touches = Array.from(e.touches);
 
     if (kind === "down" && touches.length >= 1 && !this.touchStartedOnCanvas) {
+      if (e.target !== this.canvas) return;
       this.touchStartedOnCanvas = this.isInsideCanvas(touches[0].clientX, touches[0].clientY);
       if (this.touchStartedOnCanvas) this.focusCanvas();
     }
