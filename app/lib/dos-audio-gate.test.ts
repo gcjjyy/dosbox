@@ -44,9 +44,11 @@ describe("DosAudioGate", () => {
     const first = new DosAudioGate(session, async () => true);
     await first.unlock();
     const prepareLater = vi.fn(async () => true);
-    const later = new DosAudioGate(session, prepareLater);
+    const resumeLegacyLater = vi.fn();
+    const later = new DosAudioGate(session, prepareLater, resumeLegacyLater);
     await expect(later.attachIfUnlocked()).resolves.toBe(true);
     expect(context.resume).toHaveBeenCalledTimes(1);
     expect(prepareLater).toHaveBeenCalledTimes(1);
+    expect(resumeLegacyLater).not.toHaveBeenCalled();
   });
 });

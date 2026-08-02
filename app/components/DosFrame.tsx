@@ -18,6 +18,8 @@ export interface DosFrameProps {
   onEmulator?: (emu: DosEmulator | null) => void;
   /** Reports whether the emulator's AudioWorklet output is connected and running. */
   onAudioState?: (ready: boolean) => void;
+  /** Reports a recoverable audio-output failure without failing emulator boot. */
+  onAudioError?: (message: string) => void;
   /** Display width in CSS px. null → fill available space (object-fit contain). */
   width?: number | null;
   /** Display height in CSS px. null → fill available space. */
@@ -181,7 +183,7 @@ function useNarrowViewport(): boolean {
   return matches;
 }
 
-export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, onAudioState, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
+export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLCanvasElement | null>(null);
   const [bootVisible, setBootVisible] = useState(true);
@@ -395,6 +397,9 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, o
         onAudioState: (ready) => {
           if (audioStateActive) onAudioState?.(ready);
         },
+        onAudioError: (message) => {
+          if (audioStateActive) onAudioError?.(message);
+        },
         onError: failBoot,
       });
       onEmulator?.(emulator);
@@ -411,7 +416,7 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, o
         void emulator.destroy().catch(() => undefined);
       }
     };
-  }, [bundleUrl, configUrl, onReady, onError, onEmulator, onAudioState]);
+  }, [bundleUrl, configUrl, onReady, onError, onEmulator, onAudioState, onAudioError]);
 
   return (
     <div ref={stageRef} className={`dos-stage dos-stage--valign-${vAlign}`}>

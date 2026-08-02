@@ -26,4 +26,12 @@ if (!source.includes('if(Module["onAudio"]){var curtime=SDL.audioContext["curren
   );
 }
 
+if (!source.includes('if(!Module["onAudio"])autoResumeAudioContext(SDL.audioContext)')) {
+  replaceOnce(
+    "disable SDL gesture auto-resume when Module.onAudio is installed",
+    "autoResumeAudioContext(SDL.audioContext)",
+    'if(!Module["onAudio"])autoResumeAudioContext(SDL.audioContext)',
+  );
+}
+
 writeFileSync(file, source);

@@ -294,6 +294,7 @@ export interface DosEmulatorOpts {
   onRuntimeReady?: () => void;
   onExtractProgress?: (fraction: number) => void;
   onAudioState?: (ready: boolean) => void;
+  onAudioError?: (message: string) => void;
 }
 
 export class DosEmulator {
@@ -307,6 +308,8 @@ export class DosEmulator {
   private audioGate: DosAudioGate;
   private audioSetupFlight = new SingleFlight<boolean>();
   private audioUnlockFlight = new SingleFlight<boolean>();
+  private audioSessionUnsubscribe: (() => void) | null = null;
+  private audioNodeProcessorError: ((event: Event) => void) | null = null;
   private audioSourceRate = AUDIO_RATE;
   private audioChannels = 2;
   private resampleRatio = 1;
@@ -339,9 +342,10 @@ export class DosEmulator {
     this.canvas = opts.canvas;
     this.audioGate = new DosAudioGate(
       audioSession,
-      () => this.setupAudio(this.audioSourceRate || AUDIO_RATE),
+      () => this.prepareAudioForGate(),
       () => this.resumeLegacyAudioOutput(),
     );
+    this.audioSessionUnsubscribe = audioSession.subscribe(this.handleAudioSessionStateChange);
     this.canvas.style.imageRendering = "auto";
     this.applyDisplaySize();
 
@@ -404,7 +408,7 @@ export class DosEmulator {
     await this.opts.onBeforeStart?.();
     if (this.exiting) return;
     module.callMain(["-conf", "/dosbox.conf"]);
-    await this.audioGate.attachIfUnlocked();
+    await this.attachAudioIfUnlocked();
     if (this.exiting) return;
     this.focusCanvas();
     this.opts.onReady?.(this.ci);
@@ -625,6 +629,30 @@ export class DosEmulator {
     return this.audioSetupFlight.run(() => this.prepareAudioOutput(sourceRate));
   }
 
+  private async prepareAudioForGate(): Promise<boolean> {
+    try {
+      return await this.setupAudio(this.audioSourceRate || AUDIO_RATE);
+    } catch {
+      this.reportAudioFailure("오디오 출력 준비 실패");
+      return false;
+    }
+  }
+
+  private async attachAudioIfUnlocked(): Promise<boolean> {
+    if (this.exiting) return false;
+    try {
+      return await this.audioGate.attachIfUnlocked();
+    } catch {
+      this.reportAudioFailure("오디오 출력 준비 실패");
+      return false;
+    }
+  }
+
+  private handleAudioSessionStateChange = (): void => {
+    if (this.exiting || audioSession.getSnapshot() !== "running") return;
+    void this.attachAudioIfUnlocked();
+  };
+
   private async prepareAudioOutput(sourceRate: number): Promise<boolean> {
     if (this.exiting) return false;
     this.audioCtx ??= audioSession.getContext();
@@ -652,21 +680,48 @@ export class DosEmulator {
       });
     }
 
+    const processorError = () => this.handleAudioProcessorError(node);
+    node.addEventListener("processorerror", processorError);
+
     try {
       node.connect(this.audioCtx.destination);
       if (this.exiting) {
-        node.port.postMessage({ type: "reset" });
-        node.disconnect();
+        this.disposeAudioNode(node, processorError);
         return false;
       }
       this.audioNode = node;
+      this.audioNodeProcessorError = processorError;
       return this.reportAudioState();
     } catch (error) {
-      node.port.postMessage({ type: "reset" });
-      try { node.disconnect(); } catch { /* ignore */ }
+      this.disposeAudioNode(node, processorError);
       this.opts.onAudioState?.(false);
       throw error;
     }
+  }
+
+  private handleAudioProcessorError(node: AudioWorkletNode): void {
+    if (this.exiting || this.audioNode !== node) return;
+    this.disposeAudioNode(node, this.audioNodeProcessorError);
+    this.reportAudioFailure("오디오 출력 오류");
+  }
+
+  private disposeAudioNode(
+    node: AudioWorkletNode,
+    processorError: ((event: Event) => void) | null,
+  ): void {
+    if (processorError) node.removeEventListener("processorerror", processorError);
+    try { node.port.postMessage({ type: "reset" }); } catch { /* ignore */ }
+    try { node.disconnect(); } catch { /* ignore */ }
+    if (this.audioNode === node) {
+      this.audioNode = null;
+      this.audioNodeProcessorError = null;
+    }
+  }
+
+  private reportAudioFailure(message: string): void {
+    if (this.exiting) return;
+    this.opts.onAudioState?.(false);
+    this.opts.onAudioError?.(message);
   }
 
   async unlockAudio(): Promise<boolean> {
@@ -910,6 +965,8 @@ export class DosEmulator {
 
   async destroy(): Promise<void> {
     this.exiting = true;
+    this.audioSessionUnsubscribe?.();
+    this.audioSessionUnsubscribe = null;
     this.cancelLongPress();
     for (const timer of this.clickReleaseTimers) clearTimeout(timer);
     this.clickReleaseTimers.clear();
@@ -929,9 +986,7 @@ export class DosEmulator {
       this.ci = null;
     }
     if (this.audioNode) {
-      this.audioNode.port.postMessage({ type: "reset" });
-      this.audioNode.disconnect();
-      this.audioNode = null;
+      this.disposeAudioNode(this.audioNode, this.audioNodeProcessorError);
     }
     this.opts.onAudioState?.(false);
     this.audioCtx = null;

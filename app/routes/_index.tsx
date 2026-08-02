@@ -18,6 +18,7 @@ import { useOptions } from "../lib/use-options";
 import { CYCLES_STEP, CYCLES_MAX, CYCLES_MIN, clampCycles, cyclesReplay } from "../lib/cpu-cycles";
 import { audioPromptRequired } from "../lib/audio-session";
 import { useAudioSessionState } from "../lib/use-audio-session-state";
+import { runAudioUnlockAttempt } from "../lib/audio-unlock-action";
 
 export function meta(_: Route.MetaArgs) {
   return [{ title: "DosBox" }];
@@ -39,12 +40,14 @@ export default function Index({ loaderData }: Route.ComponentProps) {
 
   const ciRef = useRef<CommandInterface | null>(null);
   const emulatorRef = useRef<DosEmulator | null>(null);
+  const emulatorGenerationRef = useRef(0);
   const audioState = useAudioSessionState();
   const [showLogin, setShowLogin] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingUserState, setSavingUserState] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const [audioStatus, setAudioStatus] = useState<string | null>(null);
   const [emulatorReady, setEmulatorReady] = useState(false);
   const [audioOutputReady, setAudioOutputReady] = useState(false);
   const [audioUnlocking, setAudioUnlocking] = useState(false);
@@ -75,7 +78,10 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   }, []);
 
   const onEmulator = useCallback((emu: DosEmulator | null) => {
+    emulatorGenerationRef.current += 1;
     emulatorRef.current = emu;
+    setAudioUnlocking(false);
+    setAudioStatus(null);
     if (!emu) {
       ciRef.current = null;
       setEmulatorReady(false);
@@ -86,16 +92,26 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const onAudioEnable = useCallback(async () => {
     const emu = emulatorRef.current;
     if (!emu) return;
-    setAudioUnlocking(true);
-    setStatus(null);
-    try {
-      const ok = await emu.unlockAudio();
-      if (!ok) setStatus("오디오 장치 준비 중");
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAudioUnlocking(false);
-    }
+    const generation = emulatorGenerationRef.current;
+    await runAudioUnlockAttempt({
+      emulator: emu,
+      generation,
+      isCurrent: (candidate, attemptGeneration) => (
+        emulatorRef.current === candidate
+        && emulatorGenerationRef.current === attemptGeneration
+      ),
+      setUnlocking: setAudioUnlocking,
+      setStatus: setAudioStatus,
+    });
+  }, []);
+
+  const onAudioState = useCallback((ready: boolean) => {
+    setAudioOutputReady(ready);
+    if (ready) setAudioStatus(null);
+  }, []);
+
+  const onAudioError = useCallback((message: string) => {
+    setAudioStatus(message);
   }, []);
 
   const showAudioPrompt = audioPromptRequired(emulatorReady, audioOutputReady, audioState);
@@ -213,7 +229,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
             configUrl={loaderData.configUrl}
             onReady={onReady}
             onEmulator={onEmulator}
-            onAudioState={setAudioOutputReady}
+            onAudioState={onAudioState}
+            onAudioError={onAudioError}
             width={resolution.width}
             height={resolution.height}
             vAlign={options.canvasVAlign}
@@ -230,9 +247,9 @@ export default function Index({ loaderData }: Route.ComponentProps) {
             ) : null}
           />
         )}
-        {status && (
+        {(audioStatus ?? status) && (
           <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded bg-black/80 px-3 py-1 text-xs">
-            {status}
+            {audioStatus ?? status}
           </div>
         )}
       </main>
