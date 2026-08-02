@@ -231,13 +231,40 @@ afterEach(() => {
 describe("DosEmulator input focus", () => {
   it("focuses its canvas without sending emulator input", () => {
     const canvas = makeCanvas();
+    const ci = {
+      sendKeyEvent: vi.fn(),
+      sendMouseButton: vi.fn(),
+      sendMouseMotion: vi.fn(),
+      sendMouseRelativeMotion: vi.fn(),
+      sendMouseSync: vi.fn(),
+      simulateKeyPress: vi.fn(),
+    };
     const emulator = Object.assign(Object.create(DosEmulatorClass.prototype), {
       canvas,
+      ci,
     }) as { focusInput: () => void };
 
     emulator.focusInput();
 
     expect(canvas.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(ci.simulateKeyPress).not.toHaveBeenCalled();
+    expect(ci.sendKeyEvent).not.toHaveBeenCalled();
+    expect(ci.sendMouseMotion).not.toHaveBeenCalled();
+    expect(ci.sendMouseRelativeMotion).not.toHaveBeenCalled();
+    expect(ci.sendMouseButton).not.toHaveBeenCalled();
+    expect(ci.sendMouseSync).not.toHaveBeenCalled();
+  });
+
+  it("does not focus after exit begins", () => {
+    const canvas = makeCanvas();
+    const emulator = Object.assign(Object.create(DosEmulatorClass.prototype), {
+      canvas,
+      exiting: true,
+    }) as { focusInput: () => void };
+
+    emulator.focusInput();
+
+    expect(canvas.focus).not.toHaveBeenCalled();
   });
 });
 
