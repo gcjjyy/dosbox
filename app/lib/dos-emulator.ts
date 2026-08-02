@@ -305,6 +305,7 @@ export class DosEmulator {
   private audioCtx: AudioContext | null = null;
   private audioNode: AudioWorkletNode | null = null;
   private audioGate: DosAudioGate;
+  private audioSetupFlight = new SingleFlight<boolean>();
   private audioUnlockFlight = new SingleFlight<boolean>();
   private audioSourceRate = AUDIO_RATE;
   private audioChannels = 2;
@@ -616,6 +617,10 @@ export class DosEmulator {
   }
 
   private async setupAudio(sourceRate: number): Promise<boolean> {
+    return this.audioSetupFlight.run(() => this.prepareAudioOutput(sourceRate));
+  }
+
+  private async prepareAudioOutput(sourceRate: number): Promise<boolean> {
     if (this.exiting) return false;
     this.audioCtx ??= audioSession.getContext();
     if (this.audioNode) return this.reportAudioState();
@@ -628,20 +633,35 @@ export class DosEmulator {
     await withTimeout(this.audioCtx.audioWorklet.addModule(WORKLET_URL), 6000, "addModule");
     if (this.exiting) return false;
 
+    let node: AudioWorkletNode | null = null;
     try {
-      this.audioNode = new AudioWorkletNode(this.audioCtx, PROCESSOR_NAME, {
+      node = new AudioWorkletNode(this.audioCtx, PROCESSOR_NAME, {
         numberOfInputs: 0,
         numberOfOutputs: 1,
         outputChannelCount: [this.audioChannels],
       });
     } catch {
-      this.audioNode = new AudioWorkletNode(this.audioCtx, PROCESSOR_NAME, {
+      node = new AudioWorkletNode(this.audioCtx, PROCESSOR_NAME, {
         numberOfInputs: 0,
         numberOfOutputs: 1,
       });
     }
-    this.audioNode.connect(this.audioCtx.destination);
-    return this.reportAudioState();
+
+    try {
+      node.connect(this.audioCtx.destination);
+      if (this.exiting) {
+        node.port.postMessage({ type: "reset" });
+        node.disconnect();
+        return false;
+      }
+      this.audioNode = node;
+      return this.reportAudioState();
+    } catch (error) {
+      node.port.postMessage({ type: "reset" });
+      try { node.disconnect(); } catch { /* ignore */ }
+      this.opts.onAudioState?.(false);
+      throw error;
+    }
   }
 
   async unlockAudio(): Promise<boolean> {

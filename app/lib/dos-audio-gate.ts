@@ -8,7 +8,7 @@ export class DosAudioGate {
   ) {}
 
   async unlock(): Promise<boolean> {
-    if (!await this.session.unlock()) return false;
+    if (this.session.getSnapshot() !== "running" && !await this.session.unlock()) return false;
     this.resumeLegacyOutput?.();
     return this.prepareOutput();
   }
