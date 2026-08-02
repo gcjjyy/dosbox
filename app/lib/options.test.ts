@@ -12,9 +12,9 @@ describe("options", () => {
     expect(parseOptions("123")).toEqual(DEFAULT_OPTIONS);
   });
 
-  it("defaults: cycles 20000, valign middle, opacity 1, resolution 640x480", () => {
+  it("defaults: cycles 10000, valign middle, opacity 1, resolution 640x480", () => {
     expect(DEFAULT_OPTIONS).toEqual({
-      cycles: 20000,
+      cycles: 10000,
       resolutionId: "640x480",
       canvasVAlign: "middle",
       keyboardOpacity: 1,
@@ -36,12 +36,9 @@ describe("options", () => {
     });
   });
 
-  it("migrates the old 80000 default cycles to the current default", () => {
-    const raw = JSON.stringify({ cycles: 80000, resolutionId: "800x600" });
-    expect(parseOptions(raw)).toMatchObject({
-      cycles: 20000,
-      resolutionId: "800x600",
-    });
+  it("preserves valid saved cycle values when the default changes", () => {
+    expect(parseOptions(JSON.stringify({ cycles: 20000 })).cycles).toBe(20000);
+    expect(parseOptions(JSON.stringify({ cycles: 80000 })).cycles).toBe(80000);
   });
 
   it("clamps/falls back invalid field values", () => {

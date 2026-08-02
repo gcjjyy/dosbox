@@ -2,12 +2,10 @@
 // (bundle.ts) and the client toolbar so the dosbox.conf default and the
 // displayed start value never drift apart.
 //
-// Default 20000 cycles matches the native DOSBox 0.74-3 profile used for
-// compatibility testing and avoids overdriving the single-threaded WASM build.
-// Step is an ABSOLUTE value (>=100, not a percentage) so dosbox and the client
-// compute "1 click = +/-1000" identically.
-export const DEFAULT_CYCLES = 20000;
-export const LEGACY_DEFAULT_CYCLES = 80000;
+// Default 10000 cycles is baked into dosbox.conf and used as the client
+// display default. Step is an ABSOLUTE value so DOSBox and the client compute
+// "1 click = +/-1000" identically.
+export const DEFAULT_CYCLES = 10000;
 export const CYCLES_STEP = 1000;
 export const CYCLES_MIN = 3000;
 export const CYCLES_MAX = 100000;
