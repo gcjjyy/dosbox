@@ -733,6 +733,7 @@ export class DosEmulator {
   }
 
   private resumeLegacyAudioOutput(): void {
+    if (this.exiting) return;
     const sdl = this.module?.SDL;
     if (!sdl?.audioContext) sdl?.openAudioContext?.();
     const sdlCtx = sdl?.audioContext;

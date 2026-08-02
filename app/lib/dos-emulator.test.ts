@@ -314,13 +314,32 @@ describe("DosEmulator audio output lifecycle", () => {
 
   it("hands a pending explicit unlock to the live replacement emulator", async () => {
     const resume = deferred<void>();
+    const exit = deferred<void>();
+    const exitStarted = deferred<void>();
     const context = new FakeAudioContext();
     context.onResume = () => resume.promise;
+    const legacyResume = vi.fn(async () => undefined);
+    const legacyOpen = vi.fn();
+    const legacyQueue = vi.fn();
+    let moduleNumber = 0;
     vi.stubGlobal("AudioContext", class { constructor() { return context; } });
     vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
     vi.stubGlobal("window", {
       addEventListener: vi.fn(),
-      createDosbox: vi.fn(async () => makeModule()),
+      createDosbox: vi.fn(async () => {
+        const module = makeModule();
+        if (moduleNumber++ === 0) {
+          return {
+            ...module,
+            SDL: {
+              audio: { queueNewAudioData: legacyQueue },
+              audioContext: { state: "suspended", resume: legacyResume },
+              openAudioContext: legacyOpen,
+            },
+          };
+        }
+        return module;
+      }),
       removeEventListener: vi.fn(),
     });
 
@@ -331,11 +350,16 @@ describe("DosEmulator audio output lifecycle", () => {
       config: "",
       onReady: readyA.resolve,
     });
-    await readyA.promise;
+    const commandA = await readyA.promise;
+    commandA.exit = async () => {
+      exitStarted.resolve();
+      return exit.promise;
+    };
 
     const unlock = emulatorA.unlockAudio();
     await vi.waitFor(() => expect(context.resume).toHaveBeenCalledTimes(1));
-    await emulatorA.destroy();
+    const destroyA = emulatorA.destroy();
+    await exitStarted.promise;
 
     const audioStateB = vi.fn();
     const readyB = deferred<CommandInterface>();
@@ -354,6 +378,12 @@ describe("DosEmulator audio output lifecycle", () => {
 
     expect(context.resume).toHaveBeenCalledTimes(1);
     expect(FakeAudioWorkletNode.instances).toHaveLength(1);
+    expect(legacyOpen).not.toHaveBeenCalled();
+    expect(legacyResume).not.toHaveBeenCalled();
+    expect(legacyQueue).not.toHaveBeenCalled();
+
+    exit.resolve();
+    await destroyA;
     await emulatorB.destroy();
   });
 
