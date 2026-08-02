@@ -417,7 +417,7 @@ export class DosEmulator {
       module.SDL.audioContext = sharedAudioContext;
     }
     module.callMain(["-conf", "/dosbox.conf"]);
-    if (sharedAudioContext && module.SDL?.audioContext && module.SDL.audioContext !== sharedAudioContext) {
+    if (sharedAudioContext && module.SDL?.audioContext !== sharedAudioContext) {
       await this.releaseLegacyAudioContext(module);
       throw new Error("DOSBox replaced the shared AudioContext");
     }

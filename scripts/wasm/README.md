@@ -17,7 +17,8 @@ is original work; see the repository root for its license.
 - Release flags aligned with jsdos where applicable: `-Oz`, thin LTO,
   `emmalloc`, 64 MB initial memory, and memory growth.
 - `patch-loader.mjs` is applied after Docker extraction so SDL's built-in
-  WebAudio scheduler does not play on top of the app's AudioWorklet path.
+  WebAudio scheduler does not play on top of the app's AudioWorklet path and
+  the app can bind SDL's mixer clock to its shared audio context.
 
 ## Build
 

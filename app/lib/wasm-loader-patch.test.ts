@@ -64,11 +64,35 @@ function listenerRegistrations(patched: string, customAudio: boolean): string[] 
   return registrations;
 }
 
+function exposedSDL(patched: string): { moduleSDL: unknown; runtimeSDL: unknown } {
+  const runtimeSDL = {
+    audioContext: { state: "suspended", resume: () => undefined },
+    openAudioContext: () => undefined,
+  };
+  const context = {
+    Module: { onAudio: () => undefined } as { onAudio: () => undefined; SDL?: unknown },
+    SDL: runtimeSDL,
+    document: {
+      addEventListener: () => undefined,
+      getElementById: () => null,
+    },
+  };
+
+  runInNewContext(patched, context);
+  return { moduleSDL: context.Module.SDL, runtimeSDL };
+}
+
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true });
 });
 
 describe("DOSBox loader patch", () => {
+  it("exposes the closure-local SDL object on the returned module contract", () => {
+    const { moduleSDL, runtimeSDL } = exposedSDL(patchFixture());
+
+    expect(moduleSDL).toBe(runtimeSDL);
+  });
+
   it("suppresses SDL auto-resume listeners only when custom audio is installed", () => {
     const patched = patchFixture();
 
@@ -86,8 +110,10 @@ describe("DOSBox loader patch", () => {
   it("commits an emitted runtime with the custom-audio guard", () => {
     const emitted = readFileSync(EMITTED_LOADER, "utf8");
     const guardedCall = 'if(!Module["onAudio"])autoResumeAudioContext(SDL.audioContext)';
+    const exposedSDLContract = 'Module["SDL"]=SDL;var _SDL_OpenAudio=';
 
     expect(emitted.split(guardedCall)).toHaveLength(2);
     expect(emitted.split("autoResumeAudioContext(SDL.audioContext)")).toHaveLength(2);
+    expect(emitted.split(exposedSDLContract)).toHaveLength(2);
   });
 });

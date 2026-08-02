@@ -1,2 +1,2 @@
-66ea13e6581ebc1f7fb6fad2e5f8d4fbb4af9419cf496ff6b6556dd8e5b57f29  public/wasm/dosbox0743.js
+b5a2bc740e5073873e9967bbf159556621473c91074c39bf1a8f314675179a72  public/wasm/dosbox0743.js
 5bf75ac8cc2a0166ddef93a7c8252333e7fa5cddc5adbed48d9903df0cf39186  public/wasm/dosbox0743.wasm

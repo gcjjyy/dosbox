@@ -18,6 +18,14 @@ function replaceOnce(label, needle, replacement) {
   source = source.replace(needle, replacement);
 }
 
+if (!source.includes('Module["SDL"]=SDL;var _SDL_OpenAudio=')) {
+  replaceOnce(
+    "expose SDL audio state to the application module",
+    "var _SDL_OpenAudio=",
+    'Module["SDL"]=SDL;var _SDL_OpenAudio=',
+  );
+}
+
 if (!source.includes('if(Module["onAudio"]){var curtime=SDL.audioContext["currentTime"];')) {
   replaceOnce(
     "disable SDL WebAudio when Module.onAudio is installed",

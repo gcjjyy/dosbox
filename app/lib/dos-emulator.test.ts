@@ -397,6 +397,48 @@ describe("DosEmulator audio output lifecycle", () => {
     expect(sharedContext.close).not.toHaveBeenCalled();
   });
 
+  it("rejects startup if DOSBox clears the shared SDL audio context", async () => {
+    const sharedContext = new FakeAudioContext();
+    vi.stubGlobal("AudioContext", class { constructor() { return sharedContext; } });
+    const module = {
+      ...makeModule(),
+      SDL: {
+        audioContext: undefined as AudioContext | undefined,
+        defaults: {},
+      },
+    };
+    module.callMain.mockImplementation(() => {
+      module.SDL.audioContext = undefined;
+    });
+    vi.stubGlobal("window", { createDosbox: vi.fn(async () => module) });
+    const emulator = makeBootEmulator({});
+
+    await expect(emulator.boot()).rejects.toThrow("DOSBox replaced the shared AudioContext");
+    expect(sharedContext.close).not.toHaveBeenCalled();
+  });
+
+  it("closes a replacement SDL audio context and rejects startup", async () => {
+    const sharedContext = new FakeAudioContext();
+    const replacementContext = makeLegacyAudioContext();
+    vi.stubGlobal("AudioContext", class { constructor() { return sharedContext; } });
+    const module = {
+      ...makeModule(),
+      SDL: {
+        audioContext: undefined as AudioContext | ReturnType<typeof makeLegacyAudioContext> | undefined,
+        defaults: {},
+      },
+    };
+    module.callMain.mockImplementation(() => {
+      module.SDL.audioContext = replacementContext;
+    });
+    vi.stubGlobal("window", { createDosbox: vi.fn(async () => module) });
+    const emulator = makeBootEmulator({});
+
+    await expect(emulator.boot()).rejects.toThrow("DOSBox replaced the shared AudioContext");
+    expect(replacementContext.close).toHaveBeenCalledTimes(1);
+    expect(sharedContext.close).not.toHaveBeenCalled();
+  });
+
   it("hands a pending explicit unlock to the live replacement emulator", async () => {
     const resume = deferred<void>();
     const exit = deferred<void>();
