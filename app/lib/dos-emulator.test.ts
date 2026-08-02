@@ -21,6 +21,10 @@ class FakeAudioContext extends EventTarget {
     this.state = "suspended";
     this.dispatchEvent(new Event("statechange"));
   });
+  close = vi.fn(async () => {
+    this.state = "closed";
+    this.dispatchEvent(new Event("statechange"));
+  });
 }
 
 class FakeAudioWorkletNode extends EventTarget {
@@ -180,6 +184,39 @@ function deferred<T>() {
     resolve = resolvePromise;
   });
   return { promise, resolve };
+}
+
+function makeLegacyAudioContext() {
+  const context = {
+    state: "suspended" as AudioContextState,
+    resume: vi.fn(async () => {
+      context.state = "running";
+    }),
+    close: vi.fn(async () => {
+      context.state = "closed";
+    }),
+  };
+  return context;
+}
+
+function makeTouchEvent(targetIsAudioUnlock: boolean) {
+  const cancelable = true;
+  let defaultPrevented = false;
+  const event = {
+    cancelable,
+    changedTouches: [],
+    get defaultPrevented() { return defaultPrevented; },
+    preventDefault: vi.fn(() => {
+      if (cancelable) defaultPrevented = true;
+    }),
+    target: {
+      closest: vi.fn((selector: string) => (
+        targetIsAudioUnlock && selector === "[data-dos-audio-unlock]" ? {} : null
+      )),
+    },
+    touches: [{ clientX: 120, clientY: 80 }],
+  };
+  return event as unknown as TouchEvent & { defaultPrevented: boolean };
 }
 
 beforeEach(async () => {
@@ -456,6 +493,139 @@ describe("DosEmulator audio output lifecycle", () => {
     expect(node.disconnect).toHaveBeenCalledTimes(1);
     expect(onAudioState).toHaveBeenCalledTimes(2);
     expect(onAudioError).not.toHaveBeenCalled();
+  });
+
+  it("disconnects custom output before exit and closes only recreated legacy contexts", async () => {
+    const sharedContext = new FakeAudioContext();
+    const legacyContexts = [makeLegacyAudioContext(), makeLegacyAudioContext()];
+    const modules = legacyContexts.map((legacyContext) => ({
+      ...makeModule(),
+      SDL: {
+        audio: { queueNewAudioData: vi.fn() },
+        audioContext: legacyContext,
+        openAudioContext: vi.fn(),
+      },
+    }));
+    modules.push({
+      ...makeModule(),
+      SDL: {
+        audio: { queueNewAudioData: vi.fn() },
+        audioContext: sharedContext,
+        openAudioContext: vi.fn(),
+      },
+    });
+    let moduleIndex = 0;
+    vi.stubGlobal("AudioContext", class { constructor() { return sharedContext; } });
+    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
+    vi.stubGlobal("window", {
+      addEventListener: vi.fn(),
+      createDosbox: vi.fn(async () => modules[moduleIndex++]),
+      removeEventListener: vi.fn(),
+    });
+
+    const readyA = deferred<CommandInterface>();
+    const emulatorA = new DosEmulatorClass({
+      bundle: zipSync({}),
+      canvas: makeCanvas(),
+      config: "",
+      onReady: readyA.resolve,
+    });
+    const commandA = await readyA.promise;
+    await expect(emulatorA.unlockAudio()).resolves.toBe(true);
+    const nodeA = FakeAudioWorkletNode.instances[0];
+    const exitA = deferred<void>();
+    const exitAStarted = deferred<void>();
+    commandA.exit = async () => {
+      exitAStarted.resolve();
+      return exitA.promise;
+    };
+
+    const destroyA = emulatorA.destroy();
+    await exitAStarted.promise;
+
+    expect(nodeA.port.postMessage).toHaveBeenCalledWith({ type: "reset" });
+    expect(nodeA.disconnect).toHaveBeenCalledTimes(1);
+
+    const readyB = deferred<CommandInterface>();
+    const emulatorB = new DosEmulatorClass({
+      bundle: zipSync({}),
+      canvas: makeCanvas(),
+      config: "",
+      onReady: readyB.resolve,
+    });
+    await readyB.promise;
+    await vi.waitFor(() => expect(FakeAudioWorkletNode.instances).toHaveLength(2));
+
+    exitA.resolve();
+    await destroyA;
+    expect(legacyContexts[0].close).toHaveBeenCalledTimes(1);
+    expect(modules[0].SDL.audioContext).toBeUndefined();
+    expect(legacyContexts[1].close).not.toHaveBeenCalled();
+    expect(modules[1].SDL.audioContext).toBe(legacyContexts[1]);
+
+    await emulatorB.destroy();
+
+    expect(legacyContexts[1].close).toHaveBeenCalledTimes(1);
+    expect(modules[1].SDL.audioContext).toBeUndefined();
+
+    const readyC = deferred<CommandInterface>();
+    const emulatorC = new DosEmulatorClass({
+      bundle: zipSync({}),
+      canvas: makeCanvas(),
+      config: "",
+      onReady: readyC.resolve,
+    });
+    await readyC.promise;
+    await emulatorC.destroy();
+
+    expect(sharedContext.close).not.toHaveBeenCalled();
+  });
+
+  it("leaves audio-unlock touches cancelable while preserving canvas touch input", () => {
+    const sendMouseMotion = vi.fn();
+    const sendMouseSync = vi.fn();
+    const focusCanvas = vi.fn();
+    const emulator = Object.assign(
+      Object.create(DosEmulatorClass.prototype),
+      {
+        canvas: makeCanvas(),
+        ci: {
+          sendMouseMotion,
+          sendMouseSync,
+        },
+        focusCanvas,
+        leftTouchDown: false,
+        longPressStart: { x: 0.5, y: 0.5 },
+        longPressTimer: null,
+        rightTouchActive: false,
+        suppressMouseUntil: 0,
+        touchMoved: false,
+        touchStartedOnCanvas: false,
+      },
+    ) as {
+      handleTouchEvent: (event: TouchEvent, kind: "down" | "move" | "up") => void;
+      longPressTimer: ReturnType<typeof setTimeout> | null;
+      touchStartedOnCanvas: boolean;
+    };
+    const unlock = vi.fn();
+    const overlayTouch = makeTouchEvent(true);
+
+    emulator.handleTouchEvent(overlayTouch, "down");
+    if (!overlayTouch.defaultPrevented) unlock();
+
+    expect(overlayTouch.defaultPrevented).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(focusCanvas).not.toHaveBeenCalled();
+    expect(sendMouseMotion).not.toHaveBeenCalled();
+
+    const canvasTouch = makeTouchEvent(false);
+    emulator.handleTouchEvent(canvasTouch, "down");
+
+    expect(canvasTouch.defaultPrevented).toBe(true);
+    expect(focusCanvas).toHaveBeenCalledTimes(1);
+    expect(sendMouseMotion).toHaveBeenCalledTimes(1);
+    expect(sendMouseSync).toHaveBeenCalledTimes(1);
+    if (emulator.longPressTimer) clearTimeout(emulator.longPressTimer);
   });
 
   it("forwards aborts only while the emulator is active", async () => {

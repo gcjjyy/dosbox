@@ -5,6 +5,7 @@ import { DosEmulator, preloadDosboxRuntime, type CommandInterface } from "../lib
 import { BootScreen, type BootPhase } from "./BootScreen";
 import { clearUserState, readUserState } from "../lib/user-state";
 import { containWithin, type Size } from "../lib/viewport-layout";
+import { AUDIO_UNLOCK_TARGET_PROPS } from "../lib/dos-audio-unlock-target";
 
 export type { CommandInterface };
 export type { DosEmulator };
@@ -427,7 +428,11 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, o
         style={canvasStyle}
       />
       {canvasOverlay && (
-        <div className="audio-unlock" style={{ left: `${overlayPos.left}px`, top: `${overlayPos.top}px` }}>
+        <div
+          {...AUDIO_UNLOCK_TARGET_PROPS}
+          className="audio-unlock"
+          style={{ left: `${overlayPos.left}px`, top: `${overlayPos.top}px` }}
+        >
           {canvasOverlay}
         </div>
       )}

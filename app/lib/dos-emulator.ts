@@ -8,6 +8,7 @@ import { unzipSync, zipSync } from "fflate";
 import { version } from "../../package.json";
 import { audioSession } from "./audio-session";
 import { DosAudioGate } from "./dos-audio-gate";
+import { isAudioUnlockTouchTarget } from "./dos-audio-unlock-target";
 import { recoverSDLKeyCodeFromBrokenAsciiEvent, toSDLKeyCode } from "./dos-input";
 import { PROCESSOR_NAME, WORKLET_URL } from "./dos-audio-worklet";
 import { SingleFlight } from "./single-flight";
@@ -828,6 +829,7 @@ export class DosEmulator {
   }
 
   private handleTouchEvent(e: TouchEvent, kind: "down" | "move" | "up"): void {
+    if (isAudioUnlockTouchTarget(e.target)) return;
     if (!this.ci) return;
     const touches = Array.from(e.touches);
 
@@ -964,8 +966,19 @@ export class DosEmulator {
 
   get commandInterface(): CommandInterface | null { return this.ci; }
 
+  private async releaseLegacyAudioContext(module: DosboxModule | null): Promise<void> {
+    const sdl = module?.SDL;
+    const legacyContext = sdl?.audioContext;
+    if (!legacyContext || audioSession.ownsContext(legacyContext)) return;
+
+    if (sdl.audioContext === legacyContext) sdl.audioContext = undefined;
+    if (legacyContext.state === "closed") return;
+    try { await legacyContext.close(); } catch { /* ignore */ }
+  }
+
   async destroy(): Promise<void> {
     this.exiting = true;
+    const module = this.module;
     this.audioSessionUnsubscribe?.();
     this.audioSessionUnsubscribe = null;
     this.cancelLongPress();
@@ -982,15 +995,16 @@ export class DosEmulator {
     window.removeEventListener("touchend", this.onTouchEnd, true);
     window.removeEventListener("touchcancel", this.onTouchEnd, true);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
-    if (this.ci) {
-      try { await this.ci.exit(); } catch { /* ignore */ }
-      this.ci = null;
-    }
     if (this.audioNode) {
       this.disposeAudioNode(this.audioNode, this.audioNodeProcessorError);
     }
     this.opts.onAudioState?.(false);
     this.audioCtx = null;
-    this.module = null;
+    if (this.ci) {
+      try { await this.ci.exit(); } catch { /* ignore */ }
+      this.ci = null;
+    }
+    await this.releaseLegacyAudioContext(module);
+    if (this.module === module) this.module = null;
   }
 }

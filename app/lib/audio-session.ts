@@ -50,6 +50,10 @@ export class AudioSession {
 
   getSnapshot = (): AudioSessionState => this.snapshot;
 
+  ownsContext(context: AudioContext | null | undefined): boolean {
+    return context != null && context === this.context;
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
