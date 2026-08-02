@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { audioSession } from "./audio-session";
 import { DosAudioGate } from "./dos-audio-gate";
-import { DosEmulator } from "./dos-emulator";
+import { DosEmulator, type CommandInterface } from "./dos-emulator";
 import { SingleFlight } from "./single-flight";
 
 class FakeAudioContext extends EventTarget {
@@ -44,6 +44,24 @@ type EmulatorInternals = {
   isAudioRunning: () => boolean;
   setupAudio: (sourceRate: number) => Promise<boolean>;
   unlockAudio: () => Promise<boolean>;
+};
+
+type BootInternals = {
+  audioGate: { attachIfUnlocked: () => Promise<boolean> };
+  attachListeners: () => void;
+  boot: () => Promise<void>;
+  canvas: HTMLCanvasElement;
+  createCommandInterface: () => CommandInterface;
+  exiting: boolean;
+  focusCanvas: () => void;
+  module: unknown;
+  mountDrive: () => Promise<void>;
+  opts: {
+    bundle: Uint8Array;
+    canvas: HTMLCanvasElement;
+    config: string;
+    onReady?: (ci: CommandInterface) => void;
+  };
 };
 
 function makeEmulator(onAudioState?: (ready: boolean) => void): EmulatorInternals {
@@ -114,5 +132,52 @@ describe("DosEmulator audio output lifecycle", () => {
     expect(onAudioState).not.toHaveBeenCalledWith(true);
     expect(FakeAudioWorkletNode.instances[0].port.postMessage).toHaveBeenCalledWith({ type: "reset" });
     expect(FakeAudioWorkletNode.instances[0].disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report ready after destruction while a previously unlocked output attachment is pending", async () => {
+    let resolveAttachment!: (ready: boolean) => void;
+    const attachment = new Promise<boolean>((resolve) => { resolveAttachment = resolve; });
+    let markAttachmentStarted!: () => void;
+    const attachmentStarted = new Promise<void>((resolve) => { markAttachmentStarted = resolve; });
+    const module = {
+      FS: { writeFile: vi.fn() },
+      callMain: vi.fn(),
+    };
+    let routeEmulatorReady = false;
+    const onReady = vi.fn(() => { routeEmulatorReady = true; });
+    const emulator: BootInternals = {
+      audioGate: {
+        attachIfUnlocked: () => {
+          markAttachmentStarted();
+          return attachment;
+        },
+      },
+      attachListeners: vi.fn(),
+      boot: (DosEmulator.prototype as unknown as BootInternals).boot,
+      canvas: {} as HTMLCanvasElement,
+      createCommandInterface: () => ({} as CommandInterface),
+      exiting: false,
+      focusCanvas: vi.fn(),
+      module: null,
+      mountDrive: vi.fn(async () => undefined),
+      opts: {
+        bundle: new Uint8Array(),
+        canvas: {} as HTMLCanvasElement,
+        config: "",
+        onReady,
+      },
+    };
+    vi.stubGlobal("window", {
+      createDosbox: vi.fn(async () => module),
+    });
+
+    const boot = emulator.boot();
+    await attachmentStarted;
+    emulator.exiting = true;
+    resolveAttachment(true);
+    await boot;
+
+    expect(routeEmulatorReady).toBe(false);
+    expect(onReady).not.toHaveBeenCalled();
   });
 });

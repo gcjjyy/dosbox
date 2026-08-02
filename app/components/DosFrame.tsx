@@ -293,6 +293,7 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, o
     };
 
     function setPhaseProgress(p: BootPhase, fraction: number) {
+      if (cancelled) return;
       // Translate phase + intra-phase fraction into a global [0,1] value.
       const f = Math.max(0, Math.min(1, fraction));
       let base = 0;
@@ -366,6 +367,7 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, o
         },
         onExtractProgress: (f) => setPhaseProgress("extract", f),
         onBeforeStart: async () => {
+          if (cancelled) return;
           // Extract is done here, but the bridge doesn't always emit a final
           // 1.0 progress tick. Hide the overlay before callMain() so any
           // pre-yield DOSBox startup work cannot visibly freeze CSS animation.
@@ -377,10 +379,10 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, o
           await delay(BOOT_OVERLAY_OUT_MS + 40);
         },
         onReady: (ci) => {
-          onReady(ci);
+          if (!cancelled) onReady(ci);
         },
         onFirstFrame: () => {
-          setPhaseProgress("boot", 1);
+          if (!cancelled) setPhaseProgress("boot", 1);
         },
         onFrameSize: (frameWidth, frameHeight) => {
           if (cancelled) return;

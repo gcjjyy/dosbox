@@ -354,7 +354,9 @@ export class DosEmulator {
     this.onKeyCapture = (e) => this.handleKeyCapture(e);
     this.onContextMenu = (e) => e.preventDefault();
 
-    void this.boot().catch((err) => opts.onError?.(err));
+    void this.boot().catch((err) => {
+      if (!this.exiting) opts.onError?.(err);
+    });
   }
 
   private async boot(): Promise<void> {
@@ -401,6 +403,7 @@ export class DosEmulator {
     if (this.exiting) return;
     module.callMain(["-conf", "/dosbox.conf"]);
     await this.audioGate.attachIfUnlocked();
+    if (this.exiting) return;
     this.focusCanvas();
     this.opts.onReady?.(this.ci);
   }
