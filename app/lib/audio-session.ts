@@ -58,10 +58,10 @@ export class AudioSession {
   private async resumeContext(): Promise<boolean> {
     try {
       const context = this.getContext();
+      const pendingSuspend = this.suspendPromise;
+      if (pendingSuspend) await pendingSuspend;
 
-      if (context.state !== "running") {
-        await context.resume();
-      }
+      await context.resume();
 
       if (context.state !== "running") {
         this.updateSnapshot();
@@ -76,6 +76,7 @@ export class AudioSession {
       return false;
     } finally {
       this.unlockInProgress = false;
+      this.updateSnapshot();
       this.unlockPromise = null;
     }
   }
