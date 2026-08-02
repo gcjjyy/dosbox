@@ -16,6 +16,8 @@ export interface DosFrameProps {
   onError?: (err: unknown) => void;
   /** Called when DosEmulator instance is available (and again with null on unmount). */
   onEmulator?: (emu: DosEmulator | null) => void;
+  /** Reports whether the emulator's AudioWorklet output is connected and running. */
+  onAudioState?: (ready: boolean) => void;
   /** Display width in CSS px. null → fill available space (object-fit contain). */
   width?: number | null;
   /** Display height in CSS px. null → fill available space. */
@@ -179,7 +181,7 @@ function useNarrowViewport(): boolean {
   return matches;
 }
 
-export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
+export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, onAudioState, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLCanvasElement | null>(null);
   const [bootVisible, setBootVisible] = useState(true);
@@ -278,6 +280,7 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, w
   useEffect(() => {
     const ac = new AbortController();
     let cancelled = false;
+    let audioStateActive = true;
     let emulator: DosEmulator | null = null;
     let runtimePromise: Promise<void> | null = null;
 
@@ -387,6 +390,9 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, w
               : { width: frameWidth, height: frameHeight }
           ));
         },
+        onAudioState: (ready) => {
+          if (audioStateActive) onAudioState?.(ready);
+        },
         onError: failBoot,
       });
       onEmulator?.(emulator);
@@ -395,13 +401,15 @@ export function DosFrame({ bundleUrl, configUrl, onReady, onError, onEmulator, w
 
     return () => {
       cancelled = true;
+      audioStateActive = false;
       ac.abort();
       if (emulator) {
         onEmulator?.(null);
+        onAudioState?.(false);
         void emulator.destroy().catch(() => undefined);
       }
     };
-  }, [bundleUrl, configUrl, onReady, onError, onEmulator]);
+  }, [bundleUrl, configUrl, onReady, onError, onEmulator, onAudioState]);
 
   return (
     <div ref={stageRef} className={`dos-stage dos-stage--valign-${vAlign}`}>

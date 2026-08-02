@@ -16,6 +16,8 @@ import { clearUserState, writeUserState } from "../lib/user-state";
 import { saveToServer } from "../lib/save";
 import { useOptions } from "../lib/use-options";
 import { CYCLES_STEP, CYCLES_MAX, CYCLES_MIN, clampCycles, cyclesReplay } from "../lib/cpu-cycles";
+import { audioPromptRequired } from "../lib/audio-session";
+import { useAudioSessionState } from "../lib/use-audio-session-state";
 
 export function meta(_: Route.MetaArgs) {
   return [{ title: "DosBox" }];
@@ -32,47 +34,31 @@ export async function loader({ request }: Route.LoaderArgs) {
   };
 }
 
-function isDesktopChrome(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const ua = navigator.userAgent;
-  return (
-    navigator.vendor === "Google Inc." &&
-    /\bChrome\//.test(ua) &&
-    !/\b(Edg|OPR|Opera|SamsungBrowser|CriOS)\//.test(ua)
-  );
-}
-
 export default function Index({ loaderData }: Route.ComponentProps) {
   useVisualViewportCssVars();
 
   const ciRef = useRef<CommandInterface | null>(null);
   const emulatorRef = useRef<DosEmulator | null>(null);
+  const audioState = useAudioSessionState();
   const [showLogin, setShowLogin] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingUserState, setSavingUserState] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
-  const [audioPromptVisible, setAudioPromptVisible] = useState(false);
+  const [emulatorReady, setEmulatorReady] = useState(false);
+  const [audioOutputReady, setAudioOutputReady] = useState(false);
   const [audioUnlocking, setAudioUnlocking] = useState(false);
   const [options, setOption, optionsReady] = useOptions();
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const cyclesAppliedRef = useRef(false);
-  const audioPromptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resolution = resolutionById(options.resolutionId);
   const [vkbVisible, toggleVkb] = useVirtualKeyboard();
   const [hasUserStateValue, refreshHasUserState] = useUserState();
 
   const onReady = useCallback((ci: CommandInterface) => {
     ciRef.current = ci;
-    if (audioPromptTimerRef.current) clearTimeout(audioPromptTimerRef.current);
-    audioPromptTimerRef.current = setTimeout(() => {
-      if (isDesktopChrome()) {
-        setAudioPromptVisible(false);
-        return;
-      }
-      setAudioPromptVisible(!emulatorRef.current?.isAudioRunning());
-    }, 1200);
+    setEmulatorReady(true);
     // Restore the saved cycles value by replaying cycleup/down from the baked
     // default (the shared bundle can't be re-baked per user). Runs once.
     //
@@ -91,11 +77,9 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const onEmulator = useCallback((emu: DosEmulator | null) => {
     emulatorRef.current = emu;
     if (!emu) {
-      if (audioPromptTimerRef.current) {
-        clearTimeout(audioPromptTimerRef.current);
-        audioPromptTimerRef.current = null;
-      }
-      setAudioPromptVisible(false);
+      ciRef.current = null;
+      setEmulatorReady(false);
+      setAudioOutputReady(false);
     }
   }, []);
 
@@ -106,14 +90,15 @@ export default function Index({ loaderData }: Route.ComponentProps) {
     setStatus(null);
     try {
       const ok = await emu.unlockAudio();
-      if (ok) setAudioPromptVisible(false);
-      else setStatus("오디오 장치 준비 중");
+      if (!ok) setStatus("오디오 장치 준비 중");
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
     } finally {
       setAudioUnlocking(false);
     }
   }, []);
+
+  const showAudioPrompt = audioPromptRequired(emulatorReady, audioOutputReady, audioState);
 
   const onVkbKeyDown = useCallback((code: number) => {
     emulatorRef.current?.sendKeyDown(code);
@@ -228,10 +213,11 @@ export default function Index({ loaderData }: Route.ComponentProps) {
             configUrl={loaderData.configUrl}
             onReady={onReady}
             onEmulator={onEmulator}
+            onAudioState={setAudioOutputReady}
             width={resolution.width}
             height={resolution.height}
             vAlign={options.canvasVAlign}
-            canvasOverlay={audioPromptVisible && !isDesktopChrome() ? (
+            canvasOverlay={showAudioPrompt ? (
               <button
                 type="button"
                 className="audio-unlock__button"
