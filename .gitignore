@@ -5,6 +5,7 @@
 # React Router
 /.react-router/
 /build/
+/.worktrees/
 
 # Playwright MCP scratch (snapshots, console logs)
 /.playwright-mcp/
