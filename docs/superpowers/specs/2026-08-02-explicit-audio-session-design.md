@@ -27,7 +27,9 @@ Add a browser-only audio-session module whose singleton lifetime matches the
 loaded JavaScript document. It owns one shared `AudioContext`, exposes its
 observable state, and provides an explicit `unlock()` operation. Context
 creation alone is not activation; only the prompt button may request the first
-resume.
+resume. If a browser creates the context in `running` state without that
+explicit unlock, the session immediately suspends it before treating the
+session as available to consumers.
 
 `DosEmulator` will use this shared context for its AudioWorklet output. Emulator
 destruction will reset and disconnect its worklet node but will not close the
