@@ -6,6 +6,8 @@
 
 import { unzipSync, zipSync } from "fflate";
 import { version } from "../../package.json";
+import { audioSession } from "./audio-session";
+import { DosAudioGate } from "./dos-audio-gate";
 import { recoverSDLKeyCodeFromBrokenAsciiEvent, toSDLKeyCode } from "./dos-input";
 import { PROCESSOR_NAME, WORKLET_URL } from "./dos-audio-worklet";
 import { SingleFlight } from "./single-flight";
@@ -91,28 +93,6 @@ declare global {
 }
 
 let dosboxFactoryPromise: Promise<DosboxFactory> | null = null;
-
-function waitForAudioRunning(ctx: AudioContext, timeoutMs: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (ctx.state === "running") return resolve(true);
-    const startedAt = Date.now();
-    const done = (ok: boolean) => {
-      ctx.removeEventListener("statechange", onChange);
-      resolve(ok);
-    };
-    const onChange = () => {
-      if (ctx.state === "running") done(true);
-    };
-    const tick = () => {
-      if (ctx.state === "running") return done(true);
-      if (ctx.state === "closed") return done(false);
-      if (Date.now() - startedAt >= timeoutMs) return done(false);
-      setTimeout(tick, 50);
-    };
-    ctx.addEventListener("statechange", onChange);
-    setTimeout(tick, 50);
-  });
-}
 
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -313,6 +293,7 @@ export interface DosEmulatorOpts {
   onError?: (err: unknown) => void;
   onRuntimeReady?: () => void;
   onExtractProgress?: (fraction: number) => void;
+  onAudioState?: (ready: boolean) => void;
 }
 
 export class DosEmulator {
@@ -323,6 +304,7 @@ export class DosEmulator {
   private events = new EventHub();
   private audioCtx: AudioContext | null = null;
   private audioNode: AudioWorkletNode | null = null;
+  private audioGate: DosAudioGate;
   private audioUnlockFlight = new SingleFlight<boolean>();
   private audioSourceRate = AUDIO_RATE;
   private audioChannels = 2;
@@ -350,11 +332,15 @@ export class DosEmulator {
   private readonly onTouchEnd: (e: TouchEvent) => void;
   private readonly onKeyCapture: (e: KeyboardEvent) => void;
   private readonly onContextMenu: (e: MouseEvent) => void;
-  private gestureUnlock: ((e: Event) => void) | null = null;
 
   constructor(opts: DosEmulatorOpts) {
     this.opts = opts;
     this.canvas = opts.canvas;
+    this.audioGate = new DosAudioGate(
+      audioSession,
+      () => this.setupAudio(this.audioSourceRate || AUDIO_RATE),
+      () => this.resumeLegacyAudioOutput(),
+    );
     this.canvas.style.imageRendering = "auto";
     this.applyDisplaySize();
 
@@ -410,10 +396,10 @@ export class DosEmulator {
 
     this.ci = this.createCommandInterface(module);
     this.attachListeners();
-    this.setupAudioUnlock();
     await this.opts.onBeforeStart?.();
     if (this.exiting) return;
     module.callMain(["-conf", "/dosbox.conf"]);
+    await this.audioGate.attachIfUnlocked();
     this.focusCanvas();
     this.opts.onReady?.(this.ci);
   }
@@ -622,31 +608,6 @@ export class DosEmulator {
     this.pushAudio(sourceChannels === 2 ? downmixStereoToMono(copy) : copy, 1);
   }
 
-  private setupAudioUnlock(): void {
-    const unlock = () => {
-      void this.unlockAudio().catch((err) => console.warn("[dos-emulator] audio unlock failed:", err));
-    };
-    this.gestureUnlock = unlock;
-    window.addEventListener("pointerdown", unlock, true);
-    window.addEventListener("mousedown", unlock, true);
-    window.addEventListener("touchstart", unlock, true);
-    window.addEventListener("keydown", unlock, true);
-    window.addEventListener("click", unlock, true);
-
-    const activation = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean; isActive?: boolean } }).userActivation;
-    if (activation?.hasBeenActive || activation?.isActive) unlock();
-  }
-
-  private removeAudioUnlockListeners(): void {
-    if (!this.gestureUnlock) return;
-    window.removeEventListener("pointerdown", this.gestureUnlock, true);
-    window.removeEventListener("mousedown", this.gestureUnlock, true);
-    window.removeEventListener("touchstart", this.gestureUnlock, true);
-    window.removeEventListener("keydown", this.gestureUnlock, true);
-    window.removeEventListener("click", this.gestureUnlock, true);
-    this.gestureUnlock = null;
-  }
-
   private pushAudio(samples: Float32Array, channels: number): void {
     const node = this.audioNode;
     if (!node || samples.length === 0) return;
@@ -654,27 +615,18 @@ export class DosEmulator {
     node.port.postMessage({ type: "audio", samples: toSend, channels }, [toSend.buffer]);
   }
 
-  private async setupAudio(sourceRate: number): Promise<void> {
-    if (this.audioCtx || this.exiting) return;
-    const Ctor: typeof AudioContext | undefined =
-      typeof AudioContext !== "undefined" ? AudioContext : window.webkitAudioContext;
-    if (!Ctor) throw new Error("AudioContext unavailable");
+  private async setupAudio(sourceRate: number): Promise<boolean> {
+    if (this.exiting) return false;
+    this.audioCtx ??= audioSession.getContext();
+    if (this.audioNode) return this.reportAudioState();
 
-    try {
-      this.audioCtx = new Ctor({ sampleRate: sourceRate });
-    } catch {
-      this.audioCtx = new Ctor();
-    }
     this.resampleRatio = this.audioCtx.sampleRate / sourceRate;
-    this.audioCtx.addEventListener("statechange", this.resumeAudioIfNeeded);
     if (!this.audioCtx.audioWorklet || typeof this.audioCtx.audioWorklet.addModule !== "function") {
       throw new Error("AudioWorklet API missing");
     }
 
-    void this.audioCtx.resume().catch(() => undefined);
-    await waitForAudioRunning(this.audioCtx, 2000);
     await withTimeout(this.audioCtx.audioWorklet.addModule(WORKLET_URL), 6000, "addModule");
-    if (this.exiting) return;
+    if (this.exiting) return false;
 
     try {
       this.audioNode = new AudioWorkletNode(this.audioCtx, PROCESSOR_NAME, {
@@ -689,23 +641,18 @@ export class DosEmulator {
       });
     }
     this.audioNode.connect(this.audioCtx.destination);
-    void this.audioCtx.resume().catch(() => undefined);
-    await waitForAudioRunning(this.audioCtx, 1500);
+    return this.reportAudioState();
   }
 
   async unlockAudio(): Promise<boolean> {
-    return this.audioUnlockFlight.run(() => this.performAudioUnlock());
+    return this.audioUnlockFlight.run(async () => {
+      if (this.exiting) return false;
+      this.focusCanvas();
+      return this.audioGate.unlock();
+    });
   }
 
-  private async performAudioUnlock(): Promise<boolean> {
-    if (this.exiting) return false;
-    this.focusCanvas();
-    if (!this.audioCtx) {
-      await this.setupAudio(this.audioSourceRate || AUDIO_RATE);
-    } else if (this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {
-      void this.audioCtx.resume().catch(() => undefined);
-    }
-
+  private resumeLegacyAudioOutput(): void {
     const sdl = this.module?.SDL;
     if (!sdl?.audioContext) sdl?.openAudioContext?.();
     const sdlCtx = sdl?.audioContext;
@@ -713,16 +660,20 @@ export class DosEmulator {
       void sdlCtx.resume().catch(() => undefined);
     }
     sdl?.audio?.queueNewAudioData?.();
+  }
 
-    const ctx = this.audioCtx;
-    if (!ctx || ctx.state === "closed") return false;
-    const running = await waitForAudioRunning(ctx, 1200);
-    if (ctx.state === "running") this.removeAudioUnlockListeners();
-    return running;
+  private reportAudioState(): boolean {
+    const ready = audioSession.getSnapshot() === "running"
+      && this.audioCtx?.state === "running"
+      && this.audioNode !== null;
+    this.opts.onAudioState?.(ready);
+    return ready;
   }
 
   isAudioRunning(): boolean {
-    return this.audioCtx?.state === "running";
+    return audioSession.getSnapshot() === "running"
+      && this.audioCtx?.state === "running"
+      && this.audioNode !== null;
   }
 
   private applyDisplaySize(): void {
@@ -736,17 +687,6 @@ export class DosEmulator {
       this.canvas.style.setProperty("height", "var(--dos-canvas-height, 100%)", "important");
     }
   }
-
-  private resumeAudioIfNeeded = (): void => {
-    const ctx = this.audioCtx;
-    if (ctx && ctx.state !== "running" && ctx.state !== "closed") {
-      void ctx.resume().catch(() => undefined);
-    }
-    const sdlCtx = this.module?.SDL?.audioContext ?? null;
-    if (sdlCtx && sdlCtx.state !== "running" && sdlCtx.state !== "closed") {
-      void sdlCtx.resume().catch(() => undefined);
-    }
-  };
 
   private attachListeners(): void {
     this.canvas.addEventListener("keydown", this.onKeyCapture, true);
@@ -773,7 +713,6 @@ export class DosEmulator {
   }
 
   private handlePointer(e: PointerEvent, kind: "down" | "move" | "up"): void {
-    if (kind === "down") this.resumeAudioIfNeeded();
     if (!this.ci) return;
     if (e.pointerType === "touch" && "TouchEvent" in window) return;
     if (Date.now() < this.suppressMouseUntil) return;
@@ -808,7 +747,6 @@ export class DosEmulator {
   }
 
   private handleTouchEvent(e: TouchEvent, kind: "down" | "move" | "up"): void {
-    if (kind === "down") this.resumeAudioIfNeeded();
     if (!this.ci) return;
     const touches = Array.from(e.touches);
 
@@ -961,9 +899,6 @@ export class DosEmulator {
     window.removeEventListener("touchend", this.onTouchEnd, true);
     window.removeEventListener("touchcancel", this.onTouchEnd, true);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
-    if (this.gestureUnlock) {
-      this.removeAudioUnlockListeners();
-    }
     if (this.ci) {
       try { await this.ci.exit(); } catch { /* ignore */ }
       this.ci = null;
@@ -973,15 +908,8 @@ export class DosEmulator {
       this.audioNode.disconnect();
       this.audioNode = null;
     }
-    if (this.audioCtx && this.audioCtx.state !== "closed") {
-      this.audioCtx.removeEventListener("statechange", this.resumeAudioIfNeeded);
-      try { await this.audioCtx.close(); } catch { /* ignore */ }
-    }
+    this.opts.onAudioState?.(false);
     this.audioCtx = null;
-    const audioCtx = this.module?.SDL?.audioContext;
-    if (audioCtx && audioCtx.state !== "closed") {
-      try { await audioCtx.close(); } catch { /* ignore */ }
-    }
     this.module = null;
   }
 }
