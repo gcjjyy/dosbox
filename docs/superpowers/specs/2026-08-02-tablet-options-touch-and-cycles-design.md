@@ -1,6 +1,6 @@
 # Tablet Options Touch Isolation and Cycle Default — Design
 
-**Date:** 2026-08-02  
+**Date:** 2026-08-02
 **Status:** Approved
 
 ## Problem
