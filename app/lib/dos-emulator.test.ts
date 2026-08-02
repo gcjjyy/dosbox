@@ -228,6 +228,19 @@ afterEach(() => {
   FakeAudioWorkletNode.instances = [];
 });
 
+describe("DosEmulator input focus", () => {
+  it("focuses its canvas without sending emulator input", () => {
+    const canvas = makeCanvas();
+    const emulator = Object.assign(Object.create(DosEmulatorClass.prototype), {
+      canvas,
+    }) as { focusInput: () => void };
+
+    emulator.focusInput();
+
+    expect(canvas.focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+});
+
 describe("DosEmulator audio output lifecycle", () => {
   it("serializes concurrent attachment and explicit unlock without a second resume", async () => {
     let resolveModule!: () => void;

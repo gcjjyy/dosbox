@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Volume2 } from "lucide-react";
 import type { Route } from "./+types/_index";
 import { getSession } from "../lib/auth.server";
@@ -19,6 +19,7 @@ import { CYCLES_STEP, CYCLES_MAX, CYCLES_MIN, clampCycles, cyclesReplay } from "
 import { audioPromptRequired } from "../lib/audio-session";
 import { useAudioSessionState } from "../lib/use-audio-session-state";
 import { runAudioUnlockAttempt } from "../lib/audio-unlock-action";
+import { restoreDosFocusAfterOptionsChange } from "../lib/options-dialog-focus";
 
 export function meta(_: Route.MetaArgs) {
   return [{ title: "DosBox" }];
@@ -44,6 +45,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const audioState = useAudioSessionState();
   const [showLogin, setShowLogin] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const optionsOpenRef = useRef(showOptions);
   const [saving, setSaving] = useState(false);
   const [savingUserState, setSavingUserState] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -88,6 +90,14 @@ export default function Index({ loaderData }: Route.ComponentProps) {
       setAudioOutputReady(false);
     }
   }, []);
+
+  useLayoutEffect(() => {
+    optionsOpenRef.current = restoreDosFocusAfterOptionsChange(
+      optionsOpenRef.current,
+      showOptions,
+      emulatorRef.current,
+    );
+  }, [showOptions]);
 
   const onAudioEnable = useCallback(async () => {
     const emu = emulatorRef.current;

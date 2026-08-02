@@ -979,6 +979,10 @@ export class DosEmulator {
 
   get commandInterface(): CommandInterface | null { return this.ci; }
 
+  focusInput(): void {
+    if (!this.exiting) this.focusCanvas();
+  }
+
   private async releaseLegacyAudioContext(module: DosboxModule | null): Promise<void> {
     const sdl = module?.SDL;
     const legacyContext = sdl?.audioContext;
