@@ -408,7 +408,19 @@ export class DosEmulator {
     this.attachListeners();
     await this.opts.onBeforeStart?.();
     if (this.exiting) return;
+    const sharedAudioContext = module.SDL ? audioSession.getContext() : null;
+    if (module.SDL && sharedAudioContext) {
+      if (module.SDL.audioContext && module.SDL.audioContext !== sharedAudioContext) {
+        await this.releaseLegacyAudioContext(module);
+        if (this.exiting) return;
+      }
+      module.SDL.audioContext = sharedAudioContext;
+    }
     module.callMain(["-conf", "/dosbox.conf"]);
+    if (sharedAudioContext && module.SDL?.audioContext && module.SDL.audioContext !== sharedAudioContext) {
+      await this.releaseLegacyAudioContext(module);
+      throw new Error("DOSBox replaced the shared AudioContext");
+    }
     await this.attachAudioIfUnlocked();
     if (this.exiting) return;
     this.focusCanvas();

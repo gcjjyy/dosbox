@@ -349,6 +349,54 @@ describe("DosEmulator audio output lifecycle", () => {
     expect(onReady).toHaveBeenCalledTimes(1);
   });
 
+  it("uses the document audio context as the SDL mixer clock before startup", async () => {
+    const sharedContext = new FakeAudioContext();
+    const unexpectedContext = new FakeAudioContext();
+    let contextConstructions = 0;
+    vi.stubGlobal("AudioContext", class {
+      constructor() {
+        contextConstructions += 1;
+        return contextConstructions === 1 ? sharedContext : unexpectedContext;
+      }
+    });
+
+    const module = {
+      ...makeModule(),
+      SDL: {
+        audio: { queueNewAudioData: vi.fn() },
+        audioContext: undefined as AudioContext | undefined,
+        defaults: {},
+        openAudioContext: vi.fn(),
+      },
+    };
+    module.callMain.mockImplementation(() => {
+      module.SDL.audioContext ??= new AudioContext();
+    });
+    vi.stubGlobal("window", {
+      addEventListener: vi.fn(),
+      createDosbox: vi.fn(async () => module),
+      removeEventListener: vi.fn(),
+    });
+
+    const ready = deferred<CommandInterface>();
+    const emulator = new DosEmulatorClass({
+      bundle: zipSync({}),
+      canvas: makeCanvas(),
+      config: "",
+      onReady: ready.resolve,
+    });
+    await ready.promise;
+
+    const sessionContext = audioSession.getContext();
+    expect(module.SDL.audioContext).toBe(sessionContext);
+    expect(sessionContext).toBe(sharedContext);
+    expect(contextConstructions).toBe(1);
+    expect(sharedContext.resume).not.toHaveBeenCalled();
+
+    await emulator.destroy();
+    expect(sharedContext.close).not.toHaveBeenCalled();
+  });
+
   it("hands a pending explicit unlock to the live replacement emulator", async () => {
     const resume = deferred<void>();
     const exit = deferred<void>();
@@ -495,7 +543,7 @@ describe("DosEmulator audio output lifecycle", () => {
     expect(onAudioError).not.toHaveBeenCalled();
   });
 
-  it("disconnects custom output before exit and closes only recreated legacy contexts", async () => {
+  it("disconnects custom output and rebinds recreated runtimes to the shared context", async () => {
     const sharedContext = new FakeAudioContext();
     const legacyContexts = [makeLegacyAudioContext(), makeLegacyAudioContext()];
     const modules = legacyContexts.map((legacyContext) => ({
@@ -559,14 +607,14 @@ describe("DosEmulator audio output lifecycle", () => {
     exitA.resolve();
     await destroyA;
     expect(legacyContexts[0].close).toHaveBeenCalledTimes(1);
-    expect(modules[0].SDL.audioContext).toBeUndefined();
-    expect(legacyContexts[1].close).not.toHaveBeenCalled();
-    expect(modules[1].SDL.audioContext).toBe(legacyContexts[1]);
+    expect(modules[0].SDL.audioContext).toBe(sharedContext);
+    expect(legacyContexts[1].close).toHaveBeenCalledTimes(1);
+    expect(modules[1].SDL.audioContext).toBe(sharedContext);
 
     await emulatorB.destroy();
 
     expect(legacyContexts[1].close).toHaveBeenCalledTimes(1);
-    expect(modules[1].SDL.audioContext).toBeUndefined();
+    expect(modules[1].SDL.audioContext).toBe(sharedContext);
 
     const readyC = deferred<CommandInterface>();
     const emulatorC = new DosEmulatorClass({
@@ -578,6 +626,7 @@ describe("DosEmulator audio output lifecycle", () => {
     await readyC.promise;
     await emulatorC.destroy();
 
+    expect(modules[2].SDL.audioContext).toBe(sharedContext);
     expect(sharedContext.close).not.toHaveBeenCalled();
   });
 
