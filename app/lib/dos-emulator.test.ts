@@ -60,6 +60,7 @@ type BootInternals = {
     bundle: Uint8Array;
     canvas: HTMLCanvasElement;
     config: string;
+    onError?: (error: unknown) => void;
     onReady?: (ci: CommandInterface) => void;
   };
 };
@@ -179,5 +180,45 @@ describe("DosEmulator audio output lifecycle", () => {
 
     expect(routeEmulatorReady).toBe(false);
     expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it("forwards aborts only while the emulator is active", async () => {
+    const module = {
+      FS: { writeFile: vi.fn() },
+      callMain: vi.fn(),
+    };
+    const onError = vi.fn();
+    let onAbort: ((reason: unknown) => void) | undefined;
+    const emulator: BootInternals = {
+      audioGate: { attachIfUnlocked: async () => false },
+      attachListeners: vi.fn(),
+      boot: (DosEmulator.prototype as unknown as BootInternals).boot,
+      canvas: {} as HTMLCanvasElement,
+      createCommandInterface: () => ({} as CommandInterface),
+      exiting: false,
+      focusCanvas: vi.fn(),
+      module: null,
+      mountDrive: vi.fn(async () => undefined),
+      opts: {
+        bundle: new Uint8Array(),
+        canvas: {} as HTMLCanvasElement,
+        config: "",
+        onError,
+      },
+    };
+    vi.stubGlobal("window", {
+      createDosbox: vi.fn(async (options: { onAbort?: (reason: unknown) => void }) => {
+        onAbort = options.onAbort;
+        return module;
+      }),
+    });
+
+    await emulator.boot();
+    onAbort?.("active abort");
+    emulator.exiting = true;
+    onAbort?.("late abort");
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith("active abort");
   });
 });

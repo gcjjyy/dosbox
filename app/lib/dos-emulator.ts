@@ -377,7 +377,9 @@ export class DosEmulator {
       locateFile: (file) => file.endsWith(".wasm") ? DOSBOX_WASM_URL : `/wasm/${file}`,
       print: (text) => console.log("[dosbox]", text),
       printErr: (text) => console.warn("[dosbox]", text),
-      onAbort: (reason) => this.opts.onError?.(reason),
+      onAbort: (reason) => {
+        if (!this.exiting) this.opts.onError?.(reason);
+      },
       onFrame: (_ptr, width, height) => this.handleFrame(width, height),
       onAudio: (ptr, samples, rate) => this.handleAudio(module, ptr, samples, rate),
     });
