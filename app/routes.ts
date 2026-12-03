@@ -7,4 +7,5 @@ export default [
   route("api/login", "routes/api.login.tsx"),
   route("api/logout", "routes/api.logout.tsx"),
   route("api/save", "routes/api.save.tsx"),
+  route("api/import", "routes/api.import.tsx"),
 ] satisfies RouteConfig;

@@ -3,11 +3,14 @@ import {
   Settings,
   Trash2,
   Save,
-  CloudUpload,
+  Upload,
+  FolderX,
+  HardDrive,
   KeyRound,
   Power,
   LoaderCircle,
 } from "lucide-react";
+import { useId, type ComponentPropsWithoutRef } from "react";
 import { version } from "../../package.json";
 
 export interface ToolbarProps {
@@ -25,12 +28,38 @@ export interface ToolbarProps {
   onLoginClick: () => void;
   onLogout: () => void;
   onSave: () => void;
+  onImportClick: () => void;
+  onFolderDeleteClick: () => void;
 }
 
 // lucide icons tuned to the toolbar's thin-stroke family: 13px glyph, 1.75
 // stroke inside the 26px chrome. (The old hand-rolled set was 14px @ 1.2 on a
 // 16 viewBox; 1.75/24 ≈ the same perceived weight.)
 const ICON = { size: 13, strokeWidth: 1.75, "aria-hidden": true } as const;
+
+function ToolbarButton({
+  description,
+  className,
+  children,
+  ...props
+}: ComponentPropsWithoutRef<"button"> & { description: string }) {
+  const tooltipId = useId();
+  return (
+    <span className="toolbar__action">
+      <button
+        {...props}
+        type="button"
+        className={className ? `toolbar__icon ${className}` : "toolbar__icon"}
+        aria-describedby={tooltipId}
+      >
+        {children}
+      </button>
+      <span id={tooltipId} role="tooltip" className="toolbar__tooltip">
+        <span>{description}</span>
+      </span>
+    </span>
+  );
+}
 
 export function Toolbar({
   isAdmin,
@@ -45,6 +74,8 @@ export function Toolbar({
   onLoginClick,
   onLogout,
   onSave,
+  onImportClick,
+  onFolderDeleteClick,
 }: ToolbarProps) {
   return (
     <header className="toolbar">
@@ -55,82 +86,85 @@ export function Toolbar({
         <span className="toolbar__brand-version">v{version}</span>
       </h1>
       <div className="toolbar__right">
-        <button
-          type="button"
+        <ToolbarButton
           onClick={onVkbToggle}
-          className={`toolbar__icon ${vkbVisible ? "toolbar__icon--active" : ""}`}
-          title="가상 키보드"
+          className={vkbVisible ? "toolbar__icon--active" : undefined}
+          description="가상 키보드 표시/숨기기"
           aria-pressed={vkbVisible}
           aria-label="가상 키보드 토글"
         >
           <Keyboard {...ICON} />
-        </button>
-        <button
-          type="button"
+        </ToolbarButton>
+        <ToolbarButton
           onClick={onOptionsClick}
-          className="toolbar__icon"
-          title="설정"
+          description="화면과 DOSBox 설정"
           aria-label="설정 열기"
         >
           <Settings {...ICON} />
-        </button>
+        </ToolbarButton>
         <span className="toolbar__sep" aria-hidden="true" />
         {hasUserState && (
-          <button
-            type="button"
+          <ToolbarButton
             onClick={onUserDelete}
-            className="toolbar__icon"
-            title="이 브라우저의 저장 삭제"
+            description="이 브라우저의 저장 데이터 삭제"
             aria-label="저장 상태 삭제"
           >
             <Trash2 {...ICON} />
-          </button>
+          </ToolbarButton>
         )}
-        <button
-          type="button"
+        <ToolbarButton
           onClick={onUserSave}
           disabled={savingUserState}
-          className="toolbar__icon"
-          title="이 브라우저에 저장"
+          description="현재 변경 사항을 이 브라우저에 저장"
           aria-label="이 브라우저에 저장"
           data-loading={savingUserState || undefined}
         >
           {savingUserState ? <LoaderCircle {...ICON} className="toolbar__spinner" /> : <Save {...ICON} />}
-        </button>
+        </ToolbarButton>
         <span className="toolbar__sep" aria-hidden="true" />
         {isAdmin ? (
           <>
-            <button
-              type="button"
+            <ToolbarButton
+              onClick={onImportClick}
+              description="ZIP을 업로드해 새 DOS 폴더로 등록"
+              aria-label="ZIP 등록"
+              aria-haspopup="dialog"
+            >
+              <Upload {...ICON} />
+            </ToolbarButton>
+            <ToolbarButton
+              onClick={onFolderDeleteClick}
+              description="서버의 DOS 폴더와 그 안의 파일 삭제"
+              aria-label="DOS 폴더 삭제"
+              aria-haspopup="dialog"
+            >
+              <FolderX {...ICON} />
+            </ToolbarButton>
+            <ToolbarButton
               onClick={onSave}
               disabled={saving}
-              className="toolbar__icon toolbar__icon--primary"
-              title="서버에 저장 (모두에게 적용)"
+              description="현재 변경 사항을 서버에 저장해 모두에게 적용"
               aria-label="서버에 저장"
               data-loading={saving || undefined}
             >
-              {saving ? <LoaderCircle {...ICON} className="toolbar__spinner" /> : <CloudUpload {...ICON} />}
-            </button>
-            <button
-              type="button"
+              {saving ? <LoaderCircle {...ICON} className="toolbar__spinner" /> : <HardDrive {...ICON} />}
+            </ToolbarButton>
+            <ToolbarButton
               onClick={onLogout}
-              className="toolbar__icon"
-              title="로그아웃"
+              description="관리자 세션 종료"
               aria-label="로그아웃"
             >
               <Power {...ICON} />
-            </button>
+            </ToolbarButton>
           </>
         ) : (
-          <button
-            type="button"
+          <ToolbarButton
             onClick={onLoginClick}
-            className="toolbar__icon"
-            title="관리자 로그인"
+            description="ZIP 등록과 서버 저장을 위한 관리자 로그인"
             aria-label="관리자 로그인"
           >
             <KeyRound {...ICON} />
-          </button>
+          </ToolbarButton>
         )}
       </div>
     </header>

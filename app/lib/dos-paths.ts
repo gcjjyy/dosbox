@@ -5,6 +5,7 @@ import { PathEscapeError } from "./errors";
 export const DOS_ROOT = process.env.DOS_ROOT
   ? path.resolve(process.env.DOS_ROOT)
   : path.join(os.homedir(), "dos");
+export const IMPORT_STAGING_PREFIX = ".dosbox-import-";
 
 export { PathEscapeError };
 

@@ -5,6 +5,7 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
+import { zipSync } from "fflate";
 import { DOS_ROOT } from "./dos-paths";
 import { DEFAULT_CYCLES, CYCLES_STEP } from "./cpu-cycles";
 
@@ -126,6 +127,7 @@ async function walkFiles(root: string): Promise<WalkEntry[]> {
   async function rec(dir: string) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const e of entries) {
+      if (e.name.startsWith(".")) continue;
       const abs = path.join(dir, e.name);
       if (e.isSymbolicLink()) continue;
       if (e.isDirectory()) {
@@ -192,8 +194,12 @@ export async function prewarmBundle(version: string): Promise<void> {
 
 let inFlight: Promise<string> | null = null;
 
-export async function rebuildBundle(opts?: { prewarm?: boolean }): Promise<string> {
-  if (inFlight) return inFlight;
+export async function rebuildBundle(opts?: { prewarm?: boolean; afterCurrent?: boolean }): Promise<string> {
+  if (inFlight) {
+    if (!opts?.afterCurrent) return inFlight;
+    await inFlight.catch(() => undefined);
+    return rebuildBundle({ prewarm: opts.prewarm });
+  }
   const shouldPrewarm = opts?.prewarm ?? true;
   inFlight = (async () => {
     const dir = cacheDir();
@@ -204,7 +210,11 @@ export async function rebuildBundle(opts?: { prewarm?: boolean }): Promise<strin
 
     // Use the system `zip` binary so entries have stable local headers. The
     // web runtime now extracts this archive itself; config is served separately.
-    await runCmd("zip", ["-r", "-q", tmpZip, ".", "-x", ".*", "*/.*"], DOS_ROOT);
+    if (files.length === 0) {
+      await fs.writeFile(tmpZip, zipSync({}));
+    } else {
+      await runCmd("zip", ["-r", "-q", tmpZip, ".", "-x", ".*", "*/.*"], DOS_ROOT);
+    }
 
     // Move the new zip into place atomically.
     await fs.rename(tmpZip, bundlePath());

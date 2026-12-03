@@ -33,10 +33,25 @@ export class RateLimited extends Error {
   }
 }
 
+export class Conflict extends Error {
+  readonly code = "conflict" as const;
+}
+
+export class FolderExists extends Error {
+  readonly code = "folder_exists" as const;
+}
+
+export class NotFound extends Error {
+  readonly code = "not_found" as const;
+}
+
 const STATUS_FOR_CODE = {
   invalid_path: 400,
   invalid_payload: 400,
   unauthorized: 401,
+  not_found: 404,
+  conflict: 409,
+  folder_exists: 409,
   too_large: 413,
   rate_limited: 429,
 } as const;

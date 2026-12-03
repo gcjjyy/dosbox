@@ -979,6 +979,48 @@ html { color-scheme: dark; }
 
 /* ── Toolbar icon button ─────────────────────────────────────────── */
 
+.toolbar__action {
+  position: relative;
+  display: inline-flex;
+}
+
+.toolbar__tooltip {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  right: 0;
+  width: max-content;
+  max-width: min(12rem, 50vw);
+  padding-top: 6px;
+  visibility: hidden;
+}
+.toolbar__action:nth-child(-n+2) .toolbar__tooltip {
+  right: auto;
+  left: 0;
+}
+.toolbar__tooltip > span {
+  display: block;
+  padding: 5px 8px;
+  border: 1px solid var(--color-navy-line);
+  border-radius: 4px;
+  background: var(--color-navy-bg-lift);
+  color: var(--color-navy-text);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 35%);
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.toolbar__icon:focus-visible + .toolbar__tooltip {
+  visibility: visible;
+}
+@media (hover: hover) {
+  .toolbar__action:hover .toolbar__tooltip {
+    visibility: visible;
+    transition: visibility 0s 180ms;
+  }
+}
+
 .toolbar__icon {
   display: inline-flex;
   align-items: center;
@@ -1008,16 +1050,6 @@ html { color-scheme: dark; }
   border-color: var(--color-navy-accent);
   color: var(--color-navy-accent);
   background: var(--color-navy-bg-lift);
-}
-.toolbar__icon--primary {
-  background: var(--color-navy-accent);
-  border-color: var(--color-navy-accent);
-  color: #050912;
-}
-.toolbar__icon--primary:hover:not(:disabled) {
-  background: #7aa3f5;
-  border-color: #7aa3f5;
-  color: #050912;
 }
 .toolbar__icon:disabled:not([data-loading="true"]) {
   opacity: 0.4;
@@ -1059,4 +1091,22 @@ html { color-scheme: dark; }
   }
   .res-picker__value--full { display: none; }
   .res-picker__value--tag { display: inline; }
+}
+
+@media (max-width: 400px) {
+  .toolbar { padding-inline: 6px; }
+  .toolbar__right { gap: 4px; }
+  .toolbar__brand {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: baseline;
+    line-height: 1;
+  }
+  .toolbar__brand-dot { display: none; }
+  .toolbar__brand-version {
+    grid-column: 1 / -1;
+    margin: 2px 0 0;
+    font-size: 8px;
+  }
+  .toolbar__icon { width: 24px; height: 24px; }
 }

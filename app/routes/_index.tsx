@@ -6,6 +6,8 @@ import { bundleVersionFromEtag, getBundleEtag, getDosboxConfEtag } from "../lib/
 import { DosFrame, type CommandInterface, type DosEmulator } from "../components/DosFrame";
 import { Toolbar } from "../components/Toolbar";
 import { LoginModal } from "../components/LoginModal";
+import { ArchiveImportDialog } from "../components/ArchiveImportDialog";
+import { DosFolderDeleteDialog } from "../components/DosFolderDeleteDialog";
 import { VirtualKeyboard } from "../components/VirtualKeyboard";
 import { resolutionById } from "../components/ResolutionPicker";
 import { OptionsDialog } from "../components/OptionsDialog";
@@ -44,6 +46,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const emulatorGenerationRef = useRef(0);
   const audioState = useAudioSessionState();
   const [showLogin, setShowLogin] = useState(false);
+  const [dosFolderDialog, setDosFolderDialog] = useState<"import" | "delete" | null>(null);
   const [showOptions, setShowOptions] = useState(false);
   const optionsOpenRef = useRef(showOptions);
   const [saving, setSaving] = useState(false);
@@ -231,6 +234,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         onLoginClick={() => setShowLogin(true)}
         onLogout={logout}
         onSave={checkAndSave}
+        onImportClick={() => setDosFolderDialog("import")}
+        onFolderDeleteClick={() => setDosFolderDialog("delete")}
       />
       <main className="app-main">
         {optionsReady && (
@@ -277,6 +282,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
           onSuccess={() => window.location.reload()}
         />
       )}
+      {loaderData.isAdmin && dosFolderDialog === "import" && <ArchiveImportDialog onClose={() => setDosFolderDialog(null)} />}
+      {loaderData.isAdmin && dosFolderDialog === "delete" && <DosFolderDeleteDialog onClose={() => setDosFolderDialog(null)} />}
       {showOptions && (
         <OptionsDialog
           onClose={() => setShowOptions(false)}
