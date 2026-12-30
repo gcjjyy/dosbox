@@ -10,6 +10,47 @@ let clock, lastRefresh, nextSave, dirty = false, changed = true;
 const drives = new Map();
 let firstError;
 let mediaQueue = Promise.resolve();
+let inSetup = false, pointerX = 0, pointerY = 0;
+const modifiers = new Set();
+let currentAspect, currentFilter;
+
+// Leave host styling alone until the INI or the user requests a change.
+function syncDisplay() {
+  const aspect = machine.aspect(), filter = machine.filter();
+  if (aspect !== currentAspect) postMessage({ type: "aspect", aspect });
+  if (filter !== currentFilter) postMessage({ type: "filter", filter });
+  currentAspect = aspect;
+  currentFilter = filter;
+}
+
+function syncSettings() {
+  const open = machine.settings_open();
+  if (open !== inSetup) {
+    inSetup = open;
+    machine.release_input();
+    modifiers.clear();
+    postMessage({ type: "setup", open });
+  }
+  syncDisplay();
+  const text = machine.take_saved_config();
+  if (text !== undefined) postMessage({ type: "config", text });
+  const drive = machine.take_image_request();
+  if (drive !== undefined) postMessage({ type: "pick", drive });
+}
+
+function setupKey({ code, key, down, altGraph }) {
+  if (/^(Control|Shift)(Left|Right)$/.test(code)) {
+    if (down) modifiers.add(code);
+    else modifiers.delete(code);
+    return;
+  }
+  if (!down) return;
+  const ctrl = !altGraph && (modifiers.has("ControlLeft") || modifiers.has("ControlRight"));
+  const shift = modifiers.has("ShiftLeft") || modifiers.has("ShiftRight");
+  const fallback = code === "Space" ? " " : code.replace(/^(Key|Digit)/, "");
+  machine.settings_key(key || fallback, ctrl, shift);
+  syncSettings();
+}
 
 function request(base, path, range) {
   const url = new URL(base);
@@ -44,6 +85,9 @@ async function boot({ drives: mounts, config, commands, refreshMs, trackChanges 
   const translated = translateConfig(config);
   machine = new Machine(translated.config, [], []);
   if (translated.codePage) machine.set_code_page(translated.codePage);
+  if (translated.autoBoxDraw !== undefined) machine.set_box_drawing(translated.autoBoxDraw);
+  const interval = (translated.frameSkip ?? 0) + 1;
+  let frame = 0;
   for (const { drive, label, url, overlay, readonly } of mounts) {
     const list = path => request(url, path);
     const read = (path, version, start, length) => request(url, path, { version, start, length });
@@ -52,6 +96,9 @@ async function boot({ drives: mounts, config, commands, refreshMs, trackChanges 
   }
   const warning = machine.boot([], commands, false);
   if (firstError) throw new Error(firstError);
+  if (!translated.applyAspect) currentAspect = machine.aspect();
+  if (!translated.applyFilter) currentFilter = machine.filter();
+  syncDisplay();
   postMessage({ type: "ready", warnings: [...translated.warnings, ...machine.warnings(), ...(warning ? [warning] : [])] });
   lastRefresh = performance.now();
   nextSave = lastRefresh + 1000;
@@ -63,6 +110,7 @@ async function boot({ drives: mounts, config, commands, refreshMs, trackChanges 
         lastRefresh = start;
       }
       changed = machine.run_frame(0) || changed;
+      if (inSetup || machine.settings_open()) syncSettings();
       const audio = machine.take_sound();
       if (audio.length) {
         const n = audio.length / 2;
@@ -73,7 +121,10 @@ async function boot({ drives: mounts, config, commands, refreshMs, trackChanges 
         }
         postMessage({ type: "audio", samples }, [samples.buffer]);
       }
-      if (changed && !dirty) {
+      // Skip display transfers only. Keep running the CPU, audio and disk
+      // notifications every tick. Retain the latest changed image meanwhile.
+      const present = (frame++ % interval) === 0;
+      if (changed && !dirty && present) {
         const width = machine.screen_width(), height = machine.screen_height();
         const ptr = machine.screen_pixels();
         const pixels = new Uint8ClampedArray(memory.buffer, ptr, width * height * 4).slice();
@@ -122,7 +173,11 @@ self.onmessage = ({ data: m }) => {
         break;
       case "rendered": dirty = false; break;
       case "gamepad": machine.set_gamepad(m.slot, m.connected, m.axes, m.buttons); break;
+      case "setup": machine.toggle_settings(); syncSettings(); break;
+      case "stats": machine.toggle_overlay(); break;
+      case "wheel": if (inSetup) machine.settings_wheel(m.notches); break;
       case "key":
+        if (inSetup) { setupKey(m); break; }
         // Physical key_down normally interrupts auto-typing. Return must
         // follow the entire composed line even if the CPU is running slowly.
         if (m.down && (m.code === "Enter" || m.code === "NumpadEnter") && machine.typing()) {
@@ -132,13 +187,24 @@ self.onmessage = ({ data: m }) => {
         if (m.down) machine.key_down(m.code, m.key, m.altGraph);
         else machine.key_up(m.code);
         break;
-      case "move": machine.mouse_move(m.x * (machine.screen_width() - 1), m.y * (machine.screen_height() - 1)); break;
-      case "relative": machine.mouse_move_by(m.x, m.y); break;
-      case "button": machine.mouse_button(m.button, m.down); break;
-      case "release": machine.release_input(); break;
+      case "move":
+        pointerX = m.x * (machine.screen_width() - 1);
+        pointerY = m.y * (machine.screen_height() - 1);
+        if (!inSetup) machine.mouse_move(pointerX, pointerY);
+        break;
+      case "relative": if (!inSetup) machine.mouse_move_by(m.x, m.y); break;
+      case "button":
+        if (!inSetup) machine.mouse_button(m.button, m.down);
+        else if (m.down && m.button === 0) {
+          machine.settings_click(pointerX, pointerY);
+          syncSettings();
+        }
+        break;
+      case "release": modifiers.clear(); machine.release_input(); break;
       case "pause": machine.set_paused(m.paused); break;
       case "cycles": machine.set_cycles(m.value); break;
       case "refresh": machine.refresh_remote(m.drive); break;
+      case "boxes": machine.set_box_drawing(m.enabled); break;
       case "page": machine.set_code_page(m.value); break;
       case "turbo": machine.set_fast_forward(m.enabled); break;
       case "lines": postMessage({ type: "snapshot", id: m.id, state: machine.text_lines() }); break;
@@ -147,7 +213,7 @@ self.onmessage = ({ data: m }) => {
         postMessage({ type: "snapshot", id: m.id, state }, [state.buffer]);
         break;
       }
-      case "text": machine.type_text(m.value); break;
+      case "text": if (!inSetup) machine.type_text(m.value); break;
       case "snapshot": {
         const state = fromUpper(machine.dir_entries(m.drive));
         postMessage({ type: "snapshot", id: m.id, state }, state.files.map(f => f.bytes.buffer));

@@ -32,8 +32,14 @@ personal cookie is independent of the administrator cookie. The service
 keeps one private compressed C drive overlay per account. Use **계정에 저장**
 or turn on **계정에 자동 저장**. A second device restores the latest committed
 overlay on sign-in or reload. Accounts stay signed in for up to 30 days.
-An empty account can import an existing browser save on explicit request.
-Signing out leaves the browser save in place.
+When a signed-in tab regains focus it compares the save revision and
+alerts you to another device’s changes without downloading the save or
+replacing your running DOS session. If another tab signs out or switches
+accounts, the previous session closes in other signed-in tabs. Save changes
+and export edited floppies in each tab before signing out. The service
+also rejects stale tab requests to download saves, sign out or delete an
+account. An empty account can import an existing browser save on explicit
+request. Signing out leaves the browser save in place.
 
 The private data directory defaults to `~/.local/share/dosbox/accounts`.
 To choose another location set `DOSBOX_ACCOUNT_DIR` to an absolute path outside
@@ -82,18 +88,30 @@ and revokes all of its sessions. Guest browser data remains separate.
 * Choose **디스크 이미지 관리** to insert IMG or IMZ floppies in A or B and
   mount an ISO as read-only D. Download any changed floppy as IMG before
   ejecting or reloading. Images stay local. Files copied onto C may be saved.
+  At the built-in DOS prompt, `BOOT -L A` starts a bootable disk inserted
+  in A. Save first. An external OS cannot use the remote directory drive.
 * DOS starts with CP949. Set **설정 → DOS 문자셋** to CP437 for Western line art.
   Use **DOS 문자 입력** to send text composed by a Korean input method.
   Enter runs the command. Programs that draw their own graphics or read raw
   key scans may need their own language support. The interface font is
   independent of the emulated VGA font.
-* Use **설정 → 실행 속도 및 키 매핑** for pause, acceleration and plain keyboard
+* Use **설정 → 실행 속도, 테두리 및 키 매핑** for pause, acceleration and plain keyboard
   bindings from DOSBox-X .map files. This mapping lasts until reload.
   Standard gamepads are polled when the DOS canvas has focus.
+  Press Ctrl+F10 to capture the mouse for relative motion. Escape releases it.
+  The service detects connected CP437 borders in Korean text mode. Disable
+  **CP437 테두리 자동 감지** for strict CP949 decoding.
 * When the canvas has focus, hold F11 or F12 and press P to capture a PNG,
   C for settings, O or D for media, F for full screen, Delete to send
   Ctrl+Alt+Delete, or =, - and Left to raise, lower or reset CPU cycles.
-  The browser or OS may reserve some keys.
+  The browser or OS may reserve some keys. Ctrl+F12 or `DOSCONFIG` opens
+  Rust-DOS settings in the canvas. F2 exports the configuration locally.
+  In **Display**, changing the aspect ratio fits the picture inside the
+  selected resolution. Selecting a different scaling filter changes the
+  browser's image rendering. In **Drives**, use B on a bootable floppy
+  from an idle DOS prompt. Removing a floppy opens the web disk manager
+  so you can export edits first. Ctrl+Shift+F12 toggles performance
+  statistics.
 
 ## Engine and tests
 

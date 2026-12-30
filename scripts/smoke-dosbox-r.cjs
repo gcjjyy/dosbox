@@ -73,7 +73,7 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
     await page.keyboard.press("Enter", { delay: 75 });
     await page.waitForTimeout(800);
   };
-  const savedFile = async name => {
+  const savedFile = async (name, binary = false) => {
     for (let i = 0; i < 40; i++) {
       const base64 = await page.evaluate(async () => {
         const key = "dosbox-user-state";
@@ -91,15 +91,56 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
       if (base64) {
         const files = unzipSync(Buffer.from(base64, "base64"));
         const entry = Object.keys(files).find(key => key.toUpperCase() === name);
-        if (entry) return strFromU8(files[entry]).trim();
+        if (entry) return binary ? Buffer.from(files[entry]) : strFromU8(files[entry]).trim();
       }
       await page.waitForTimeout(250);
     }
     assert.fail("Missing saved " + name);
   };
 
+  // Change a preference after the worker has boot options but before
+  // the WASM can accept commands. It must be delivered when ready.
+  await page.addInitScript(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message?.type === "page") window.requestedPage = message.value;
+      return send.call(this, message, ...rest);
+    };
+  });
+  let releaseWasm;
+  const gate = new Promise(resolve => { releaseWasm = resolve; });
+  await page.route("**/*.wasm*", async route => {
+    await gate;
+    await route.continue();
+  }, { times: 1 });
+  const loading = page.waitForRequest(request => new URL(request.url()).pathname.endsWith(".wasm"));
   await page.goto(origin);
+  await loading;
+  await button("설정 열기").click();
+  await button("영문 437").click();
+  await button("닫기").click();
+  releaseWasm();
   await ready();
+  await page.waitForFunction(() => window.requestedPage === 437);
+  const audio = page.locator("header [data-dos-audio-unlock]");
+  await audio.waitFor();
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 720 });
+    assert.ok(await audio.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const screen = document.querySelector("canvas").getBoundingClientRect();
+      return bounds.bottom <= screen.top && document.body.scrollWidth <= innerWidth;
+    }), "Audio prompt overlaps DOS or the toolbar overflows at " + width);
+  }
+  await button("설정 열기").click();
+  await button("한글 949").click();
+  await button("닫기").click();
+  await page.waitForFunction(() => window.requestedPage === 949);
+  await page.evaluate(() => { window.requestedPage = null; });
+  await button("설정 열기").click();
+  await button("한글 949").click();
+  await button("닫기").click();
+  await page.waitForFunction(() => window.requestedPage === 949);
   assert.equal(await page.evaluate(async () =>
     (await document.fonts.load('12px "DOSBox UI KR"', "설정")).length), 1);
   await copy("guest.dat", "manual.dat");
@@ -142,5 +183,34 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
   const names = await fs.readdir(root);
   assert.deepEqual(names.map(name => name.toUpperCase()).sort(), ["AUTO.DAT", "GUEST.DAT", "MANUAL.DAT"]);
   for (const name of names) assert.equal((await fs.readFile(path.join(root, name), "utf8")).trim(), "legacy");
+  // The Korean input dialog commits text without Enter. A physical
+  // Return immediately after submit must not truncate the queued filename.
+  await button("DOS 문자 입력").click();
+  await page.getByLabel("DOS에 보낼 글자").fill("echo 한글똠힣>한글.txt");
+  await button("보내기").click();
+  await page.locator("canvas").focus();
+  await page.keyboard.press("Enter");
+  const hangul = await savedFile("한글.TXT", true);
+  assert.equal(hangul.toString("hex"), "c7d1b1db8c63c6520d0a");
+  assert.deepEqual(await fs.readdir(root), names, "guest writes leaked into the shared drive");
+
+  await page.keyboard.press("Control+F12");
+  // The first row in Display is the live display ratio. The host starts
+  // with a 640x480 preset. 5:4 should fit inside it at 600x480.
+  for (const key of ["Tab", "Tab", "Tab", "ArrowRight", "ArrowRight"]) {
+    await page.keyboard.press(key);
+  }
+  await page.waitForFunction(() => {
+    const { width, height } = document.querySelector("canvas").getBoundingClientRect();
+    return Math.abs(width / height - 1.25) < 0.01;
+  }, null, { timeout: 5000 });
+  const download = page.waitForEvent("download", { timeout: 10000 });
+  await page.keyboard.press("F2");
+  const file = await download;
+  assert.equal(file.suggestedFilename(), "DOSBOX-R.conf");
+  const config = await fs.readFile(await file.path(), "utf8");
+  assert.match(config, /\[emulator\]/i);
+  assert.match(config, /aspect\s*=\s*5:4/i);
+  await page.keyboard.press("Escape");
   assert.deepEqual(errors, []);
 });

@@ -10,6 +10,8 @@ export class DosboxR {
   #options;
   #worker;
   #context;
+  #initialAspect;
+  #initialFilter;
   #start;
   #pending = new Map();
   #sequence = 0;
@@ -41,6 +43,22 @@ export class DosboxR {
     worker.onmessage = ({ data }) => {
       if (worker !== this.#worker) return;
       switch (data.type) {
+        case "aspect": {
+          const [width, height] = data.aspect.split(":").map(Number);
+          const ratio = data.aspect === "none" ? null : width / height;
+          if (o.canvas.style) {
+            this.#initialAspect ??= o.canvas.style.aspectRatio;
+            o.canvas.style.aspectRatio = ratio ? width + " / " + height : "auto";
+          }
+          o.onAspect?.(ratio);
+          break;
+        }
+        case "filter":
+          if (o.canvas.style) {
+            this.#initialFilter ??= o.canvas.style.imageRendering;
+            o.canvas.style.imageRendering = data.filter === "linear" ? "auto" : "pixelated";
+          }
+          break;
         case "ready":
           this.#start.resolve(data.warnings);
           this.#start = undefined;
@@ -55,6 +73,9 @@ export class DosboxR {
           o.onFrame?.(width, height);
           break;
         }
+        case "setup": o.onSettings?.(data.open); break;
+        case "config": o.onConfigSaved?.(data.text); break;
+        case "pick": o.onMediaRequest?.(data.drive < 0 ? null : letter(data.drive)); break;
         case "audio": o.onAudio?.(data.samples); break;
         case "changed": o.onChange?.(letter(data.drive)); break;
         case "media":
@@ -95,6 +116,10 @@ export class DosboxR {
   releaseInput() { this.#worker?.postMessage({ type: "release" }); }
   pause(paused) { this.#worker?.postMessage({ type: "pause", paused }); }
   setCycles(value) { this.#worker?.postMessage({ type: "cycles", value }); }
+  toggleSettings() { this.#worker?.postMessage({ type: "setup" }); }
+  toggleStats() { this.#worker?.postMessage({ type: "stats" }); }
+  settingsWheel(notches) { this.#worker?.postMessage({ type: "wheel", notches }); }
+  setBoxDrawing(enabled) { this.#worker?.postMessage({ type: "boxes", enabled: !!enabled }); }
   setCodePage(value) {
     if (value !== 437 && value !== 949) throw new RangeError("Expected CP437 or CP949");
     this.#worker?.postMessage({ type: "page", value });
@@ -133,6 +158,14 @@ export class DosboxR {
   exportFloppy(name) { return this.#media("export", name); }
 
   destroy(error = new Error("VM stopped")) {
+    if (this.#initialAspect !== undefined) {
+      this.#options.canvas.style.aspectRatio = this.#initialAspect;
+      this.#initialAspect = undefined;
+    }
+    if (this.#initialFilter !== undefined) {
+      this.#options.canvas.style.imageRendering = this.#initialFilter;
+      this.#initialFilter = undefined;
+    }
     this.#worker?.terminate();
     this.#worker = undefined;
     this.#start?.reject(error);

@@ -25,11 +25,14 @@ afterEach(async () => {
   await fs.rm(temp, { recursive: true, force: true });
 });
 
-async function account(body?: object, cookie = "", source = origin) {
+async function account(body?: object, cookie = "", source = origin, view?: string) {
   const route = await import("./api.account");
   const request = new Request(origin + "/api/account", {
     method: body ? "POST" : "GET",
-    headers: { cookie, origin: source, "content-type": "application/json" },
+    headers: {
+      cookie, origin: source, "content-type": "application/json",
+      ...(view && { "X-Dosbox-View": view }),
+    },
     body: body && JSON.stringify(body),
   });
   return (body ? route.action : route.loader)({ request });
@@ -44,10 +47,11 @@ async function signIn(username: string, action = "register", previous = "") {
   return cookieOf(await account({ username, password, action }, previous));
 }
 
-async function save(cookie: string, method = "GET", tag?: string, data = sample, source = origin) {
+async function save(cookie: string, method = "GET", tag?: string, data = sample, source = origin, view?: string) {
   const route = await import("./api.account.save");
   const headers = new Headers({ cookie, origin: source, "content-type": "application/octet-stream" });
   if (tag) headers.set("if-match", tag);
+  if (view) headers.set("X-Dosbox-View", view);
   const request = new Request(origin + "/api/account/save", {
     method, headers, body: method === "PUT" ? data : undefined,
   });
@@ -63,6 +67,10 @@ async function revision(cookie: string) {
 }
 
 it("uses a dedicated private store, normalized names and opaque, revocable secure cookies", { timeout: 30000 }, async () => {
+  const anonymous = await account();
+  expect(await anonymous.json()).toEqual({ user: null });
+  expect(anonymous.headers.has("X-Dosbox-Revision")).toBe(false);
+  expect(anonymous.headers.get("cache-control")).toBe("private, no-store");
   const result = await account({ action: "register", username: "  한글Player ".normalize("NFD"), password });
   const cookie = cookieOf(result);
   const setCookie = result.headers.get("set-cookie")!;
@@ -80,11 +88,41 @@ it("uses a dedicated private store, normalized names and opaque, revocable secur
   expect(bytes.includes(cookie.split("=")[1]!)).toBe(false);
   const loaded = await save(cookie);
   expect(loaded.headers.get("X-Dosbox-Account")).toBe(encodeURIComponent("한글Player"));
+  const summary = await account(undefined, cookie);
+  expect(summary.headers.get("X-Dosbox-Revision")).toBe(loaded.headers.get("etag"));
+  expect(summary.headers.get("cache-control")).toBe("private, no-store");
+  const denied = await account(undefined, cookie, "https://other.example");
+  expect(denied.status).toBe(403);
+  expect(denied.headers.has("X-Dosbox-Revision")).toBe(false);
   const next = await signIn("한글player", "login", cookie);
   expect(next).not.toBe(cookie);
   expect((await save(cookie)).status).toBe(401);
   expect((await save(next, "PUT", loaded.headers.get("etag")!)).status).toBe(412);
   expect((await account({ action: "logout" }, next)).headers.get("set-cookie")).toContain("Max-Age=0");
+  const revoked = await account(undefined, next);
+  expect(await revoked.json()).toEqual({ user: null });
+  expect(revoked.headers.has("X-Dosbox-Revision")).toBe(false);
+  expect((await save(next)).status).toBe(401);
+});
+
+it("guards save downloads and account changes against a cookie replaced in a sibling tab", { timeout: 30000 }, async () => {
+  const first = await signIn("alice");
+  const view = (await account(undefined, first)).headers.get("X-Dosbox-View")!;
+  expect(view).toBeTruthy();
+  expect(view).not.toBe(first.split("=")[1]);
+  const read = (cookie: string) => save(cookie, "GET", undefined, sample, origin, view);
+  expect((await read(first)).status).toBe(200);
+  expect((await save(first, "PUT", await revision(first))).status).toBe(204);
+  expect((await account(undefined, first)).headers.get("X-Dosbox-View")).toBe(view);
+
+  const next = await signIn("alice", "login", first);
+  const current = (await account(undefined, next)).headers.get("X-Dosbox-View")!;
+  expect(current).not.toBe(view);
+  expect((await read(next)).status).toBe(409);
+  expect((await account({ action: "delete", password }, next, origin, view)).status).toBe(409);
+  expect((await account({ action: "logout" }, next, origin, view)).status).toBe(409);
+  expect((await save(next)).status).toBe(200);
+  expect((await account({ action: "logout" }, next, origin, current)).status).toBe(200);
   expect((await save(next)).status).toBe(401);
 });
 
@@ -103,6 +141,14 @@ it("isolates accounts, checks session-bound revisions and allows exactly one con
   expect(attempts.map(x => x.status).sort()).toEqual([204, 412]);
   const accepted = attempts[0]!.status === 204 ? a : other;
   expect(attempts.find(x => x.status === 204)?.headers.get("etag")).toBe(await revision(accepted));
+  // A second device sees the update with its own session-bound tag.
+  for (const [cookie, before] of [[a, first], [other, stale]] as const) {
+    const summary = await account(undefined, cookie);
+    expect(await summary.json()).toEqual({ user: "alice" });
+    expect(summary.headers.get("X-Dosbox-Revision")).toBe(await revision(cookie));
+    expect(summary.headers.get("X-Dosbox-Revision")).not.toBe(before);
+  }
+  expect((await account(undefined, b)).headers.get("X-Dosbox-Revision")).toBe(second);
   const loaded = await save(other);
   expect(loaded.headers.get("X-Dosbox-Account")).toBe("alice");
   expect((await save(b)).headers.get("X-Dosbox-Account")).toBe("bob");

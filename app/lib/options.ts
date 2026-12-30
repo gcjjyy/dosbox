@@ -11,6 +11,7 @@ export type CanvasVAlign = "top" | "middle" | "bottom";
 
 export interface Options {
   codePage: 437 | 949;
+  autoBoxDraw: boolean;
   autoSave: boolean;
   cycles: number;
   resolutionId: ResolutionId;
@@ -20,6 +21,7 @@ export interface Options {
 
 export const DEFAULT_OPTIONS: Options = {
   codePage: 949,
+  autoBoxDraw: true,
   autoSave: false,
   cycles: DEFAULT_CYCLES,
   resolutionId: DEFAULT_RESOLUTION,
@@ -61,6 +63,7 @@ export function parseOptions(raw: string | null, legacyResolution?: string | nul
       : DEFAULT_OPTIONS.resolutionId;
 
   return {
+    autoBoxDraw: obj.autoBoxDraw !== false,
     codePage: obj.codePage === 437 ? 437 : DEFAULT_OPTIONS.codePage,
     autoSave: obj.autoSave === true,
     cycles: typeof obj.cycles === "number"

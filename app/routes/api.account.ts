@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { accountName, accountResponse, changeAccount, invalid, readBody } from "../lib/accounts.server";
+import { accountSummary, accountResponse, changeAccount, invalid, readBody } from "../lib/accounts.server";
 
 const body = z.object({
   action: z.enum(["register", "login", "logout", "delete"]),
@@ -8,7 +8,12 @@ const body = z.object({
 }).strict();
 
 export function loader({ request }: { request: Request }) {
-  return accountResponse(request, ["GET"], () => Response.json({ user: accountName(request) }));
+  return accountResponse(request, ["GET"], () => {
+    const account = accountSummary(request);
+    return Response.json({ user: account?.name ?? null }, {
+      headers: account ? { "X-Dosbox-Revision": account.tag, "X-Dosbox-View": account.view } : undefined,
+    });
+  });
 }
 
 export function action({ request }: { request: Request }) {

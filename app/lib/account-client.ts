@@ -12,11 +12,21 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   return response;
 }
 
-export async function changeAccount(action: AccountAction, username?: string, password?: string) {
+export const accountChannel = "dosbox-account";
+
+export async function changeAccount(action: AccountAction, view: string | null, username?: string, password?: string) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (view) headers.set("X-Dosbox-View", view);
   await request("/api/account", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers,
     body: JSON.stringify({ action, username, password }),
   });
+  // Send no identity or save data. Other tabs verify against the server.
+  try {
+    const channel = new BroadcastChannel(accountChannel);
+    channel.postMessage("changed");
+    channel.close();
+  } catch { /* Focus and visibility checks also cover older browsers. */ }
 }
 
 const slot = "/api/account/save";
@@ -26,8 +36,8 @@ function revision(response: Response) {
   return tag;
 }
 
-export async function fetchSlot(user: string, signal: AbortSignal) {
-  const response = await request(slot, { signal });
+export async function fetchSlot(user: string, view: string, signal: AbortSignal) {
+  const response = await request(slot, { signal, headers: { "X-Dosbox-View": view } });
   if (response.headers.get("X-Dosbox-Account") !== encodeURIComponent(user)) {
     throw new Error("계정이 바뀌었습니다. 새로고침해 주세요.");
   }

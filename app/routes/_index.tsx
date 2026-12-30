@@ -1,7 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Volume2 } from "lucide-react";
 import type { Route } from "./+types/_index";
-import { accountName } from "../lib/accounts.server";
+import { accountSummary } from "../lib/accounts.server";
 import { changeAccount, fetchSlot, updateSlot, type AccountAction } from "../lib/account-client";
 import { TextDialog } from "../components/TextDialog";
 import { AccountDialog } from "../components/AccountDialog";
@@ -18,6 +17,7 @@ import { OptionsDialog, type Playback } from "../components/OptionsDialog";
 import { MediaDialog, type MediaState } from "../components/MediaDialog";
 import { useVirtualKeyboard } from "../lib/use-virtual-keyboard";
 import { useVisualViewportCssVars } from "../lib/use-visual-viewport";
+import { useAccountRevision } from "../lib/use-account-revision";
 import { useUserState } from "../lib/use-user-state";
 import { readUserState, clearUserState, hasUserState, writeUserState } from "../lib/user-state";
 import { readOverlay } from "../lib/dos-overlay";
@@ -39,9 +39,11 @@ export function headers() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const session = await getSession(request);
+  const account = accountSummary(request);
   const configVersion = configVersionFromEtag(getDosboxConfEtag());
   return {
-    user: accountName(request),
+    user: account?.name ?? null,
+    view: account?.view ?? null,
     isAdmin: Boolean(session.get("isAdmin")),
     driveUrl: "/api/dos/fs",
     configUrl: `/dosbox.conf?v=${encodeURIComponent(configVersion)}`,
@@ -55,7 +57,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const emulatorRef = useRef<DosEmulator | null>(null);
   const emulatorGenerationRef = useRef(0);
   const audioState = useAudioSessionState();
-  const { user } = loaderData;
+  const { user, view } = loaderData;
   const [showAccount, setShowAccount] = useState(false);
   const [cloudSaved, setCloudSaved] = useState(false);
   const revision = useRef<string | null>(null);
@@ -218,15 +220,16 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const saveFailure = useRef<string | null>(null);
   const emptySlot = useRef<string | null>(null);
   const restoreFailed = useRef(false);
+  const accountState = useAccountRevision(view, revision, saveQueue, resetting);
   const loadSave = useCallback(async (signal: AbortSignal) => {
-    if (!user) return readUserState();
-    const { bytes, tag } = await fetchSlot(user, signal);
+    if (!user || !view) return readUserState();
+    const { bytes, tag } = await fetchSlot(user, view, signal);
     signal.throwIfAborted();
     revision.current = tag;
     emptySlot.current = bytes ? null : tag;
     setCloudSaved(!!bytes);
     return bytes;
-  }, [user]);
+  }, [user, view]);
   const onRestoreError = useCallback(() => {
     restoreFailed.current = true;
     setStatus("저장 데이터를 불러오지 못했습니다. 원본 보호를 위해 저장을 중지했습니다. 새로고침해 주세요.");
@@ -314,7 +317,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
     const message = action === "delete" ? "계정과 모든 저장 데이터를 영구 삭제할까요?"
       : action === "logout" ? "로그아웃하고 브라우저 저장으로 돌아갈까요?"
       : "계정 저장으로 전환할까요? 기존 브라우저 저장은 유지됩니다.";
-    return restartAfter(() => changeAccount(action, name, password), message);
+    return restartAfter(() => changeAccount(action, view, name, password), message);
   }
 
   async function backupChanges() {
@@ -345,6 +348,22 @@ export default function Index({ loaderData }: Route.ComponentProps) {
     window.location.reload();
   }, []);
 
+  if (accountState === "signed-out") {
+    return (
+      <main className="grid min-h-dvh place-items-center p-4">
+        <section className="opt-dialog" role="alert">
+          <h1 className="opt-header">DOSBOX-R</h1>
+          <p className="media-intro">로그인이 종료되었거나 계정이 바뀌었습니다.</p>
+          <div className="media-controls">
+            <button className="media-insert" onClick={() => window.location.reload()}>새로고침</button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+  const notice = accountState === "newer" && !status?.includes("실패")
+    ? "계정 저장 버전이 바뀌었습니다. 현재 변경을 백업한 뒤 새로고침해 주세요."
+    : status;
   return (
     <div className={`app-shell${vkbVisible ? " app-shell--keyboard" : ""}`}>
       <Toolbar
@@ -358,6 +377,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         onTextClick={() => setShowText(true)}
         onMediaClick={() => setShowMedia(true)}
         mediaReady={emulatorReady}
+        onAudioEnable={showAudioPrompt ? onAudioEnable : undefined}
+        audioUnlocking={audioUnlocking}
         mediaInserted={Object.keys(media).length > 0}
         savingUserState={savingUserState}
         hasUserState={user ? cloudSaved : hasUserStateValue}
@@ -375,6 +396,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
             driveUrl={loaderData.driveUrl}
             configUrl={loaderData.configUrl}
             shortcuts={shortcuts}
+            autoBoxDraw={options.autoBoxDraw}
             codePage={options.codePage}
             loadSave={loadSave}
             onReady={onReady}
@@ -386,22 +408,12 @@ export default function Index({ loaderData }: Route.ComponentProps) {
             width={resolution.width}
             height={resolution.height}
             vAlign={options.canvasVAlign}
-            canvasOverlay={showAudioPrompt ? (
-              <button
-                type="button"
-                className="audio-unlock__button"
-                onClick={onAudioEnable}
-                disabled={audioUnlocking}
-              >
-                <Volume2 size={18} strokeWidth={1.8} aria-hidden="true" />
-                <span>{audioUnlocking ? "음소거 해제 중" : "탭하여 음소거 해제"}</span>
-              </button>
-            ) : null}
           />
         )}
-        {(audioStatus ?? status) && (
+        {(notice || audioStatus) && (
           <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded bg-black/80 px-3 py-1 text-xs">
-            {audioStatus ?? status}
+            {notice && <p role="status">{notice}</p>}
+            {audioStatus && <p>{audioStatus}</p>}
           </div>
         )}
       </main>
@@ -461,9 +473,12 @@ export default function Index({ loaderData }: Route.ComponentProps) {
           }}
           account={!!user}
           codePage={options.codePage}
+          autoBoxDraw={options.autoBoxDraw}
+          onBoxChange={enabled => setOption("autoBoxDraw", enabled)}
           onCodePage={page => {
-            setOption("codePage", page);
-            emulatorRef.current?.setCodePage(page);
+            // CHCP in DOS may have changed the active code page.
+            if (page === options.codePage) emulatorRef.current?.setCodePage(page);
+            else setOption("codePage", page);
           }}
           autoSave={options.autoSave}
           onAutoSaveChange={(value) => setOption("autoSave", value)}

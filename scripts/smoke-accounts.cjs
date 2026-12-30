@@ -155,12 +155,35 @@ test("syncs private DOS saves across devices, rejects conflicts, resets and revo
   const latest = await slot(second);
   assert.deepEqual(latest.files, { "ONE.DAT": marker, "TWO.DAT": marker });
 
+  await first.bringToFront();
+  await first.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await first.getByText(/계정 저장 버전이 바뀌었습니다/).waitFor();
   await copy(first, "one.dat", "old.dat");
   await save(first, 412);
   await first.getByText(/다른 기기에서 저장했거나 계정이 바뀌었습니다/).waitFor();
   assert.deepEqual(await slot(second), latest, "Stale device overwrote the newer save");
 
+  const sibling = await second.context().newPage();
+  await sibling.goto(origin);
+  await ready(sibling, true);
+  // Hold a reset in flight while another tab signs out. The old machine
+  // must close without waiting for a response or another focus event.
+  const pendingReset = new Promise(resolve => {
+    sibling.route("**/api/account/save", route => resolve(route), { times: 1 });
+  });
+  sibling.once("dialog", dialog => dialog.accept());
+  await button(sibling, "계정 저장 초기화").click();
+  const held = await pendingReset;
+  assert.equal(held.request().method(), "DELETE");
+  await second.bringToFront();
   await account(second, "로그아웃");
+  await sibling.getByText(/로그인이 종료되었거나/).waitFor();
+  await held.abort();
+  assert.equal(await sibling.locator("canvas").count(), 0);
+  assert.equal(await button(sibling, toolbar).count(), 0);
+  await sibling.close();
+  await second.bringToFront();
+  assert.deepEqual((await slot(first)).files, latest.files);
   await slot(second, 401);
   await account(second, "로그인");
   assert.deepEqual((await slot(second)).files, latest.files);

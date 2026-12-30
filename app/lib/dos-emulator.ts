@@ -86,6 +86,7 @@ export interface DosEmulatorOpts {
   overlay?: Overlay;
   onReady?: (ci: CommandInterface) => void;
   onFirstFrame?: () => void;
+  onAspect?: (ratio: number | null) => void;
   onFrameSize?: (width: number, height: number) => void;
   onError?: (err: unknown) => void;
   onDriveChange?: () => void;
@@ -115,6 +116,12 @@ export class DosEmulator {
   private frameHeight = 0;
   private exiting = false;
   private remapping = false;
+  private engineSettings = false;
+  private readonly onWheel = (event: WheelEvent) => {
+    if (!this.engineSettings) return;
+    event.preventDefault();
+    this.vm?.settingsWheel(-Math.sign(event.deltaY));
+  };
   private detachControls?: () => void;
   private readonly hotkeys = createDosHotkeys({
     tap: code => { this.vm?.key(code, true); this.vm?.key(code, false); },
@@ -190,6 +197,15 @@ export class DosEmulator {
       workerUrl: `/dosbox-r/worker.js?v=${engineId}`,
       config: this.opts.config,
       onChange: this.opts.onDriveChange,
+      onSettings: open => {
+        this.engineSettings = open;
+        if (open && document.pointerLockElement === this.canvas) document.exitPointerLock();
+      },
+      onMediaRequest: () => this.opts.shortcuts?.media(),
+      onConfigSaved: text => {
+        this.download(new Blob([text], { type: "text/plain" }), "DOSBOX-R.conf");
+      },
+      onAspect: this.opts.onAspect,
       onFrame: (width, height) => this.handleFrame(width, height),
       onAudio: (samples) => this.pushAudio(samples, 2),
       onIOError: (error) => console.warn("[dosbox-r] drive I/O", error),
@@ -406,6 +422,7 @@ export class DosEmulator {
     window.addEventListener("touchend", this.onTouchEnd, { passive: false, capture: true });
     window.addEventListener("touchcancel", this.onTouchEnd, { passive: false, capture: true });
     this.canvas.addEventListener("contextmenu", this.onContextMenu);
+    this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
   }
 
   private handleKeyCapture(e: KeyboardEvent): void {
@@ -418,6 +435,21 @@ export class DosEmulator {
     }
     const code = browserCode(e);
     if (!code) return;
+    if (e.ctrlKey && code === "F12") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === "keydown" && !e.repeat) {
+        if (e.shiftKey) this.vm?.toggleStats();
+        else this.vm?.toggleSettings();
+      }
+      return;
+    }
+    if (e.ctrlKey && code === "F10") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === "keydown" && !e.repeat && !this.engineSettings) this.toggleMouseCapture();
+      return;
+    }
     if (this.remapping && e.code && e.code !== "Unidentified" && !(e.ctrlKey && code === "F4")) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -429,10 +461,29 @@ export class DosEmulator {
     this.vm?.key(code, e.type === "keydown", e.key, e.getModifierState("AltGraph"));
   }
 
+  private toggleMouseCapture() {
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock();
+      return;
+    }
+    const request = this.canvas.requestPointerLock?.();
+    void request?.catch(error => console.warn("[dosbox-r] pointer lock", error));
+  }
+
   private handlePointer(e: PointerEvent, kind: "down" | "move" | "up"): void {
     if (!this.ci) return;
     if (e.pointerType === "touch" && "TouchEvent" in window) return;
     if (Date.now() < this.suppressMouseUntil) return;
+    if (document.pointerLockElement === this.canvas) {
+      if (kind === "move") {
+        const rect = this.canvas.getBoundingClientRect();
+        if (rect.width && rect.height) this.ci.sendMouseRelativeMotion(
+          e.movementX * this.canvas.width / rect.width, e.movementY * this.canvas.height / rect.height,
+        );
+      } else this.ci.sendMouseButton(e.button, kind === "down");
+      e.preventDefault();
+      return;
+    }
     if (kind === "down") {
       this.focusCanvas();
       this.canvas.setPointerCapture?.(e.pointerId);
@@ -633,13 +684,18 @@ export class DosEmulator {
   async downloadScreenshot() {
     if (!this.vm) return;
     const bytes = await this.vm.screenshot();
+    this.download(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "DOSBOX-R-" + Date.now() + ".png");
+  }
+
+  private download(blob: Blob, filename: string) {
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
-    link.download = "DOSBOX-R-" + Date.now() + ".png";
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
 
+  setBoxDrawing(enabled: boolean): void { this.vm?.setBoxDrawing(enabled); }
   setCodePage(page: 437 | 949): void { this.vm?.setCodePage(page); }
   typeText(text: string): void { this.vm?.typeText(text); }
 
@@ -649,6 +705,7 @@ export class DosEmulator {
 
   async destroy(): Promise<void> {
     this.exiting = true;
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.detachControls?.();
     window.removeEventListener("blur", this.releaseInput);
     this.canvas.removeEventListener("blur", this.releaseInput);
@@ -668,6 +725,7 @@ export class DosEmulator {
     window.removeEventListener("touchend", this.onTouchEnd, true);
     window.removeEventListener("touchcancel", this.onTouchEnd, true);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
+    this.canvas.removeEventListener("wheel", this.onWheel);
     if (this.audioNode) {
       this.disposeAudioNode(this.audioNode, this.audioNodeProcessorError);
     }

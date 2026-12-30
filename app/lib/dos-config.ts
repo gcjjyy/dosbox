@@ -24,6 +24,9 @@ export const DOSBOX_CONF = [
   "hdma=5",
   "oplmode=auto",
   "",
+  "[autoexec]",
+  "@cls",
+  "",
 ].join("\n");
 
 export function getDosboxConfEtag(): string {

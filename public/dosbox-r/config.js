@@ -1,7 +1,10 @@
 // DOSBox-X 2026.12.01 options that have equivalents in the web core.
 // Keep native options available for settings with no DOSBox-X counterpart.
 const soundSections = new Set(["sound", "sblaster", "emu8k", "gus", "speaker", "midi"]);
-const sections = new Set(["emulator", "autoexec", "dosbox", "cpu", "dos", "config", "mixer", "joystick", ...soundSections]);
+const sections = new Set([
+  "emulator", "autoexec", "dosbox", "cpu", "dos", "config", "mixer",
+  "joystick", "render", "sdl", "ttf", ...soundSections,
+]);
 const bool = /^(true|on|yes|1|false|off|no|0)$/;
 const enabled = /^(true|on|yes|1)$/;
 const mixerChannel = /^(master|speaker|sb|fm|gus|midi|cdaudio|disknoise|lptdac|tandy|awe32|monitor|modem)$/;
@@ -57,8 +60,9 @@ export function translateConfig(text = "") {
   const native = new Map([["emulator", emulator], ["sound", sound], ["mixer", mixer], ["joystick", joystick]]);
   const environment = new Map();
   const autoexec = [];
+  const browser = {};
   let section = "";
-  let codePage;
+  let correctAspect, ratio = "4:3", monoCga = false, palette;
 
   for (const [i, raw] of text.split(/\r\n?|\n/).entries()) {
     const line = raw.trim();
@@ -87,6 +91,9 @@ export function translateConfig(text = "") {
     const rawValue = line.slice(eq + 1).trim();
     const target = native.get(section) ?? (soundSections.has(section) ? sound : emulator);
     if (section === "emulator" || section === "sound") {
+      if (section === "emulator" && key === "aspect") correctAspect = undefined;
+      if (section === "emulator" && key === "machine") monoCga = false;
+      if (section === "emulator" && key === "monochrome") palette = undefined;
       target.set(key, rawValue);
       continue;
     }
@@ -107,6 +114,47 @@ export function translateConfig(text = "") {
       continue;
     }
     switch (id) {
+      case "render.frameskip":
+        if (/^\d+$/.test(value) && +value <= 10) {
+          browser.frameSkip = Number(value);
+          continue;
+        }
+        break;
+      case "render.aspect":
+        if (bool.test(value)) {
+          correctAspect = enabled.test(value);
+          continue;
+        }
+        break;
+      case "render.aspect_ratio":
+        if (["0:0", "4:3", "5:4", "16:10", "16:9", "-1:-1"].includes(value)) {
+          ratio = value === "0:0" ? "4:3" : value === "-1:-1" ? "none" : value;
+          continue;
+        }
+        break;
+      case "render.monochrome_pal":
+        if (/^(green|white|amber|gray)$/.test(value)) {
+          if (value === "gray") warn("using white phosphor for gray");
+          palette = value === "gray" ? "white" : value;
+          continue;
+        }
+        break;
+      case "sdl.sensitivity": {
+        // The core has one multiplier for relative motion in both axes.
+        const pair = /^(\d+)(?:\s*,\s*(\d+))?$/.exec(value);
+        if (pair && +pair[1] >= 10 && +pair[1] <= 1000 && (!pair[2] || +pair[1] === +pair[2])) {
+          emulator.set("mouse_sensitivity", String(Number(pair[1]) / 100));
+          continue;
+        }
+        break;
+      }
+      case "ttf.autoboxdraw":
+      case "dos.autoboxdraw":
+        if (bool.test(value)) {
+          browser.autoBoxDraw = enabled.test(value);
+          continue;
+        }
+        break;
       case "config.dos": {
         const flags = value.split(/\s*,\s*/);
         if (flags.every(f => /^(high|low|umb|noumb)$/.test(f))) {
@@ -143,8 +191,14 @@ export function translateConfig(text = "") {
         }
         break;
       case "dosbox.machine":
+        if (value === "cga_mono") {
+          monoCga = true;
+          emulator.set("machine", "cga");
+          continue;
+        }
         if (value === "vgaonly") value = "vga";
         if (value === "svga_s3trio64") value = "svga_s3";
+        if (supported.get(id).test(value)) monoCga = false;
         break;
       case "cpu.cputype":
         if (value === "auto") value = "486";
@@ -166,7 +220,7 @@ export function translateConfig(text = "") {
       case "dos.codepage":
         // The WASM binding applies this separately before DOS boots.
         if (value === "437" || value === "949") {
-          codePage = Number(value);
+          browser.codePage = Number(value);
           continue;
         }
         break;
@@ -221,6 +275,15 @@ export function translateConfig(text = "") {
     else warn(`unsupported ${key}=${rawValue}, skipped`);
   }
 
+  // The default DOSBox-X file sets monochrome_pal even on color machines.
+  if (monoCga || emulator.get("machine")?.toLowerCase() === "hercules") {
+    if (palette) emulator.set("monochrome", palette);
+    else if (monoCga && !emulator.has("monochrome")) emulator.set("monochrome", "green");
+  }
+  if (correctAspect !== undefined) emulator.set("aspect", correctAspect ? ratio : "none");
+  if (emulator.has("aspect")) browser.applyAspect = true;
+  if (emulator.has("filter")) browser.applyFilter = true;
+
   const lines = [];
   for (const [name, settings] of native) {
     if (settings.size) lines.push(`[${name}]`);
@@ -231,7 +294,5 @@ export function translateConfig(text = "") {
     for (const [name, value] of environment) lines.push("SET " + name + "=" + value);
     lines.push(...autoexec);
   }
-  const result = { config: lines.length ? lines.join("\n") + "\n" : "", warnings };
-  if (codePage !== undefined) result.codePage = codePage;
-  return result;
+  return { config: lines.length ? lines.join("\n") + "\n" : "", warnings, ...browser };
 }

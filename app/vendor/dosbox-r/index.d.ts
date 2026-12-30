@@ -20,6 +20,11 @@ export interface Options {
   config?: string;
   commands?: string[];
   refreshMs?: number;
+  onSettings?(open: boolean): void;
+  onConfigSaved?(text: string): void;
+  onMediaRequest?(drive: string | null): void;
+  /** Requested display width / height, or null for native pixels. */
+  onAspect?(ratio: number | null): void;
   onFrame?(width: number, height: number): void;
   onAudio?(interleavedStereo44100: Float32Array): void;
   onError?(error: Error): void;
@@ -39,6 +44,11 @@ export class DosboxR {
   releaseInput(): void;
   pause(paused: boolean): void;
   setCycles(cycles: number): void;
+  toggleSettings(): void;
+  toggleStats(): void;
+  settingsWheel(notches: number): void;
+  /** Detect connected CP437 borders in Korean text mode. */
+  setBoxDrawing(enabled: boolean): void;
   setCodePage(value: 437 | 949): void;
   textLines(): Promise<string[]>;
   /** Return a PNG of the current guest screen. */

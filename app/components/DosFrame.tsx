@@ -1,9 +1,8 @@
 // app/components/DosFrame.tsx
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { readOverlay } from "../lib/dos-overlay";
 import { DosEmulator, type DosEmulatorOpts, type CommandInterface } from "../lib/dos-emulator";
 import { containWithin, type Size } from "../lib/viewport-layout";
-import { AUDIO_UNLOCK_TARGET_PROPS } from "../lib/dos-audio-unlock-target";
 
 export type { CommandInterface };
 export type { DosEmulator };
@@ -11,6 +10,7 @@ export type { DosEmulator };
 export interface DosFrameProps {
   shortcuts?: DosEmulatorOpts["shortcuts"];
   codePage?: 437 | 949;
+  autoBoxDraw?: boolean;
   loadSave: (signal: AbortSignal) => Promise<Uint8Array | null>;
   driveUrl: string;
   configUrl: string;
@@ -30,7 +30,6 @@ export interface DosFrameProps {
   height?: number | null;
   /** Vertical alignment of the canvas within the stage. Default "middle". */
   vAlign?: "top" | "middle" | "bottom";
-  canvasOverlay?: ReactNode;
 }
 
 function useNarrowViewport(): boolean {
@@ -45,17 +44,31 @@ function useNarrowViewport(): boolean {
   return matches;
 }
 
-export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
-  const bootCodePage = useRef(codePage);
+export function DosFrame({ shortcuts, codePage, autoBoxDraw, loadSave, driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle" }: DosFrameProps) {
+  const options = useRef({ codePage, autoBoxDraw });
+  const running = useRef<DosEmulator | null>(null);
+  useLayoutEffect(() => {
+    const previous = options.current;
+    options.current = { codePage, autoBoxDraw };
+    if (codePage && previous.codePage !== codePage) running.current?.setCodePage(codePage);
+    if (previous.autoBoxDraw !== autoBoxDraw) running.current?.setBoxDrawing(!!autoBoxDraw);
+  }, [codePage, autoBoxDraw]);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLCanvasElement | null>(null);
   const [bootMessage, setBootMessage] = useState<string | null>(null);
-  const [overlayPos, setOverlayPos] = useState({ left: 16, top: 16 });
   const [stageSize, setStageSize] = useState<Size | null>(null);
   const [frameSize, setFrameSize] = useState<Size | null>(null);
+  // Undefined keeps the host preset, null selects native DOS pixels.
+  const [aspect, setAspect] = useState<number | null>();
   const fixedSize = width != null && height != null;
   const narrowViewport = useNarrowViewport();
-  const sourceSize = fixedSize ? { width, height } : frameSize;
+  const preset = fixedSize ? { width, height } : null;
+  const ratio = aspect === null && frameSize ? frameSize.width / frameSize.height : aspect;
+  const sourceSize = ratio
+    ? preset
+      ? containWithin({ source: { width: ratio, height: 1 }, bounds: preset })
+      : { width: ratio, height: 1 }
+    : preset ?? frameSize;
   const shouldContain = Boolean(sourceSize && stageSize && (!fixedSize || narrowViewport));
   const containedSize = shouldContain && sourceSize && stageSize
     ? containWithin({
@@ -66,11 +79,10 @@ export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, o
     : null;
   const displaySize = containedSize && containedSize.width > 0 && containedSize.height > 0
     ? containedSize
-    : fixedSize
-      ? { width, height }
-      : null;
+    : fixedSize ? sourceSize : null;
   const canvasStyle = displaySize
     ? {
+        objectFit: ratio ? "fill" : undefined,
         "--dos-canvas-width": `${displaySize.width}px`,
         "--dos-canvas-height": `${displaySize.height}px`,
         width: `var(--dos-canvas-width, ${fixedSize ? `${width}px` : "100%"})`,
@@ -103,30 +115,6 @@ export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, o
     };
   }, []);
 
-  useLayoutEffect(() => {
-    const stage = stageRef.current;
-    const canvas = ref.current;
-    if (!stage || !canvas) return;
-
-    const update = () => {
-      const stageRect = stage.getBoundingClientRect();
-      const canvasRect = canvas.getBoundingClientRect();
-      const left = Math.max(0, Math.round(canvasRect.left - stageRect.left + 12));
-      const top = Math.max(0, Math.round(canvasRect.top - stageRect.top + 12));
-      setOverlayPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
-    };
-
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(stage);
-    ro.observe(canvas);
-    window.addEventListener("resize", update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [fixedSize, width, height, vAlign]);
-
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
@@ -154,9 +142,10 @@ export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, o
 
     async function boot() {
       setBootMessage(null);
+      setAspect(undefined);
       const response = await fetch(configUrl, { signal: ac.signal });
       if (!response.ok) throw new Error(`config fetch failed: ${response.status}`);
-      const config = await response.text() + (bootCodePage.current ? "\n[dos]\ncodepage=" + bootCodePage.current + "\n" : "");
+      let config = await response.text();
       if (cancelled || !ref.current) return;
       // A damaged save must never silently overwrite or erase a user's data.
       let restored = false;
@@ -170,6 +159,11 @@ export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, o
         onRestoreError?.();
       }
       if (cancelled || !ref.current) return;
+      const initial = options.current;
+      if (initial.codePage) {
+        config += "\n[dos]\ncodepage=" + initial.codePage + "\n";
+        config += "autoboxdraw=" + !!initial.autoBoxDraw + "\n";
+      }
       emulator = new DosEmulator({
         onDriveChange: restored ? onDriveChange : undefined,
         canvas: ref.current, shortcuts,
@@ -179,7 +173,17 @@ export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, o
         displayHeight: height,
         overlay,
         onReady: (ci) => {
-          if (!cancelled) onReady(ci);
+          if (cancelled || !emulator) return;
+          running.current = emulator;
+          // Replay only edits made while starting the worker. An unchanged
+          // preference must not override CHCP in the user's AUTOEXEC.BAT.
+          const latest = options.current;
+          if (latest.codePage && latest.codePage !== initial.codePage) emulator.setCodePage(latest.codePage);
+          if (latest.autoBoxDraw !== initial.autoBoxDraw) emulator.setBoxDrawing(!!latest.autoBoxDraw);
+          onReady(ci);
+        },
+        onAspect: ratio => {
+          if (!cancelled) setAspect(ratio);
         },
         onFrameSize: (frameWidth, frameHeight) => {
           if (cancelled) return;
@@ -203,6 +207,7 @@ export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, o
 
     return () => {
       cancelled = true;
+      running.current = null;
       audioStateActive = false;
       ac.abort();
       if (emulator) {
@@ -221,15 +226,6 @@ export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, o
         className={fixedSize ? "dos-canvas dos-canvas--fixed" : "dos-canvas dos-canvas--fill"}
         style={canvasStyle}
       />
-      {canvasOverlay && (
-        <div
-          {...AUDIO_UNLOCK_TARGET_PROPS}
-          className="audio-unlock"
-          style={{ left: `${overlayPos.left}px`, top: `${overlayPos.top}px` }}
-        >
-          {canvasOverlay}
-        </div>
-      )}
       {bootMessage && <p role="alert" className="dos-error">{bootMessage}</p>}
     </div>
   );

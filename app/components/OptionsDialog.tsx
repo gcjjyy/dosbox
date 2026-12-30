@@ -17,6 +17,8 @@ export interface OptionsDialogProps {
   onCapture: () => void;
   account: boolean;
   codePage: 437 | 949;
+  autoBoxDraw: boolean;
+  onBoxChange: (value: boolean) => void;
   onCodePage: (value: 437 | 949) => void;
   autoSave: boolean;
   onAutoSaveChange: (value: boolean) => void;
@@ -42,7 +44,7 @@ export function OptionsDialog({
   onClose,
   resolutionId,
   onResolutionChange,
-  onCapture, account, codePage, onCodePage,
+  onCapture, account, codePage, onCodePage, autoBoxDraw, onBoxChange,
   playback, onPlayback, mapping, onMap,
   autoSave,
   onAutoSaveChange,
@@ -187,7 +189,19 @@ export function OptionsDialog({
             : "서버 변경 사항은 최대 5초 뒤에 폴더를 다시 열면 표시됩니다."}
         </p>
         <details className="opt-extra">
-          <summary>실행 속도 및 키 매핑</summary>
+          <summary>실행 속도, 테두리 및 키 매핑</summary>
+          {codePage === 949 && (
+            <div className="opt-row">
+              <span className="opt-label">CP437 테두리 자동 감지</span>
+              <div className="opt-seg" role="group" aria-label="테두리 자동 감지">
+                {[false, true].map(value => (
+                  <button type="button" key={String(value)} aria-pressed={autoBoxDraw === value}
+                    className={autoBoxDraw === value ? "opt-seg-btn opt-seg-btn--active" : "opt-seg-btn"}
+                    onClick={() => onBoxChange(value)}>{value ? "사용" : "해제"}</button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="opt-row">
             <span className="opt-label">실행</span>
             <div className="opt-seg" role="group" aria-label="실행">

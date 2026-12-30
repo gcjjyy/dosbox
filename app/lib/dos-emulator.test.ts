@@ -307,6 +307,39 @@ describe("DOSBox-R controls", () => {
     expect(late.defaultPrevented).toBe(false);
   });
 
+  it("keeps the wheel in the host until DOSCONFIG opens and toggles the guest UI and statistics", async () => {
+    const { worker, canvas } = await boot();
+    const wheel = () => Object.assign(new Event("wheel", { cancelable: true }), { deltaY: -32 });
+    canvas.dispatchEvent(wheel());
+    canvas.dispatchEvent(keyboard("keydown", "F12", "F12", { ctrlKey: true }));
+    worker.emit({ type: "setup", open: true });
+    const captured = wheel();
+    canvas.dispatchEvent(captured);
+    expect(captured.defaultPrevented).toBe(true);
+    worker.emit({ type: "setup", open: false });
+    canvas.dispatchEvent(wheel());
+    canvas.dispatchEvent(keyboard("keydown", "F12", "F12", { ctrlKey: true, shiftKey: true }));
+    expect(worker.messages.slice(1)).toEqual([
+      { type: "setup" }, { type: "wheel", notches: 1 }, { type: "stats" },
+    ]);
+  });
+
+  it("toggles pointer lock with Ctrl+F10 and uses relative guest movement while locked", async () => {
+    const { worker, canvas } = await boot();
+    const request = vi.fn();
+    const release = vi.fn();
+    Object.assign(canvas, { requestPointerLock: request });
+    Object.assign(document, { exitPointerLock: release });
+    canvas.dispatchEvent(keyboard("keydown", "F10", "F10", { ctrlKey: true }));
+    expect(request).toHaveBeenCalledTimes(1);
+    Object.assign(document, { pointerLockElement: canvas });
+    canvas.dispatchEvent(Object.assign(new Event("pointermove"), { movementX: 7, movementY: -3 }));
+    expect(worker.messages.at(-1)).toEqual({ type: "relative", x: 7, y: -3 });
+    canvas.dispatchEvent(keyboard("keydown", "F10", "F10", { ctrlKey: true }));
+    expect(release).toHaveBeenCalledTimes(1);
+    Object.assign(document, { pointerLockElement: null });
+  });
+
   it("refreshes C: with Ctrl+F4 and updates cycles in the live VM", async () => {
     const { worker, canvas, emulator } = await boot();
     canvas.dispatchEvent(keyboard("keydown", "F4", "F4", { ctrlKey: true }));

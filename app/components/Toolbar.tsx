@@ -1,5 +1,6 @@
 import {
   Keyboard,
+  VolumeX,
   Disc3,
   Languages,
   CircleUserRound,
@@ -15,6 +16,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { useId, type ComponentPropsWithoutRef } from "react";
+import { AUDIO_UNLOCK_TARGET_PROPS } from "../lib/dos-audio-unlock-target";
 import { version } from "../../package.json";
 
 export interface ToolbarProps {
@@ -27,6 +29,8 @@ export interface ToolbarProps {
   onOptionsClick: () => void;
   onTextClick: () => void;
   onMediaClick: () => void;
+  onAudioEnable?: () => void;
+  audioUnlocking: boolean;
   mediaReady: boolean;
   mediaInserted: boolean;
   // Per-user state save
@@ -79,6 +83,7 @@ export function Toolbar({
   onVkbToggle,
   onOptionsClick,
   onTextClick, onMediaClick,
+  onAudioEnable, audioUnlocking,
   mediaReady,
   mediaInserted,
   savingUserState,
@@ -101,6 +106,19 @@ export function Toolbar({
         <span className="toolbar__brand-version">v{version}</span>
       </h1>
       <div className="toolbar__right">
+        {onAudioEnable && (
+          <ToolbarButton
+            {...AUDIO_UNLOCK_TARGET_PROPS}
+            onClick={onAudioEnable}
+            disabled={audioUnlocking}
+            className="toolbar__icon--active toolbar__audio"
+            description="탭하여 음소거 해제"
+            aria-label={audioUnlocking ? "음소거 해제 중" : "탭하여 음소거 해제"}
+          >
+            <VolumeX {...ICON} />
+            <span>{audioUnlocking ? "음소거 해제 중" : "음소거 해제"}</span>
+          </ToolbarButton>
+        )}
         <ToolbarButton
           onClick={onMediaClick}
           disabled={!mediaReady}

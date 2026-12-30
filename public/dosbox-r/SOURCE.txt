@@ -16,8 +16,12 @@ DOSBox-R changes, 2026-12-30
   * Marked remote volumes as large to prevent recursive free-space scans.
   * Added explicit VM cache invalidation and fixed CPU speed controls.
   * Added a seekable read-only adapter for local ISO files in D.
+  * Routed DOSCONFIG disk changes through the page's media controls and
+    protected mounted server folders against removal from the panel.
+  * Enabled DOSCONFIG floppy boot at the built-in DOS prompt.
   * Added per-machine CP949 selection, DOS double-byte character services,
     Korean text-mode glyphs, command input and file name handling.
+  * Added optional CP437 frame detection on CP949 text screens.
   * Enabled the upstream CJK font feature. See THIRD-PARTY-NOTICES
     sections 5 and 8 for Unifont and the Unicode mapping data.
   * Disabled the bundled Gravis patches and MIDI files.

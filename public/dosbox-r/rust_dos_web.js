@@ -113,6 +113,13 @@ export class Machine {
         return v3;
     }
     /**
+     * @returns {boolean}
+     */
+    box_drawing() {
+        const ret = wasm.machine_box_drawing(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * Every file and directory on C:, as JSON (saves.js):
      * `[{path, long, dir, size, time, date}]`, each path a DOS path as
      * `put_file` takes it and `long` the same path with the long names
@@ -902,6 +909,14 @@ export class Machine {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
+    }
+    /**
+     * Recognise CP437 frames drawn by DOS utilities on CP949 screens.
+     * Off by default. Does not change the code page or any bytes in VRAM.
+     * @param {boolean} enabled
+     */
+    set_box_drawing(enabled) {
+        wasm.machine_set_box_drawing(this.__wbg_ptr, enabled);
     }
     /**
      * DOSBox-R selects a per-machine code page. CP437 remains the default.

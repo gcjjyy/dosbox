@@ -103,10 +103,24 @@ function current(request: Request) {
   if (!key) return;
   const user = database().prepare(`SELECT id, username, salt, verifier, revision FROM users
     JOIN sessions ON users.id = sessions.owner WHERE digest = ? AND expires > ?`).get(key, Date.now()) as User | undefined;
-  if (user) return { ...user, tag: '"' + digest(key + user.revision) + '"' };
+  if (user) return { ...user, view: digest("tab:" + key), tag: '"' + digest(key + user.revision) + '"' };
 }
 
-export function accountName(request: Request) { return current(request)?.username ?? null; }
+// A public, session-specific identifier lets tabs detect a replaced cookie,
+// even when somebody registered a new account with the same username.
+// It never authenticates requests. The HttpOnly cookie is still required.
+function checkView(request: Request) {
+  const expected = request.headers.get("X-Dosbox-View");
+  if (expected && expected !== digest("tab:" + sessionKey(request))) {
+    throw new AccountError(409, "account_changed", "계정이 바뀌었습니다. 새로고침해 주세요.");
+  }
+}
+
+// Read identity and save version together without touching the ZIP payload.
+export function accountSummary(request: Request) {
+  const user = current(request);
+  return user ? { name: user.username, tag: user.tag, view: user.view } : null;
+}
 
 function requireUser(request: Request) {
   const user = current(request);
@@ -143,6 +157,7 @@ async function derive(password: string, salt: Uint8Array): Promise<Buffer> {
 
 export async function changeAccount(request: Request, action: "register" | "login" | "delete" | "logout",
                                     username?: string, password?: string) {
+  checkView(request);
   const previous = sessionKey(request);
   if (action === "logout") {
     if (previous) database().prepare("DELETE FROM sessions WHERE digest = ?").run(previous);
@@ -198,6 +213,7 @@ export async function changeAccount(request: Request, action: "register" | "logi
 }
 
 export function readSave(request: Request) {
+  checkView(request);
   const key = sessionKey(request);
   if (!key) throw unauthorized();
   // The account shown by the page can be stale after a login in a sibling

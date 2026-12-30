@@ -15,6 +15,7 @@ describe("options", () => {
   it("defaults: cycles 10000, valign middle, opacity 1, resolution 640x480", () => {
     expect(DEFAULT_OPTIONS).toEqual({
       codePage: 949,
+      autoBoxDraw: true,
       autoSave: false,
       cycles: 10000,
       resolutionId: "640x480",
@@ -32,6 +33,7 @@ describe("options", () => {
     });
     expect(parseOptions(raw)).toEqual({
       codePage: 949,
+      autoBoxDraw: true,
       autoSave: false,
       cycles: 12000,
       resolutionId: "800x600",
@@ -54,6 +56,7 @@ describe("options", () => {
     });
     expect(parseOptions(raw)).toEqual({
       codePage: 949,
+      autoBoxDraw: true,
       autoSave: false,
       cycles: 100000,
       resolutionId: "640x480",
@@ -72,7 +75,7 @@ describe("options", () => {
   });
 
   it("round-trips through serialize/parse", () => {
-    const o = { codePage: 437 as const, autoSave: true, cycles: 6000, resolutionId: "fullscreen" as const, canvasVAlign: "bottom" as const, keyboardOpacity: 0 };
+    const o = { autoBoxDraw: false, codePage: 437 as const, autoSave: true, cycles: 6000, resolutionId: "fullscreen" as const, canvasVAlign: "bottom" as const, keyboardOpacity: 0 };
     expect(parseOptions(serializeOptions(o))).toEqual(o);
   });
 });
