@@ -57,6 +57,8 @@ export function translateConfig(text = "") {
   const sound = new Map();
   const mixer = new Map();
   const joystick = new Map();
+  const gameport = {};
+  let calibrate = false, mappedStick;
   const native = new Map([["emulator", emulator], ["sound", sound], ["mixer", mixer], ["joystick", joystick]]);
   const environment = new Map();
   const autoexec = [];
@@ -109,11 +111,48 @@ export function translateConfig(text = "") {
         continue;
       }
     }
+    if (section === "joystick") {
+      if (key === "joysticktype") {
+        const mapped = ["4axis_2", "fcs", "ch"].includes(value);
+        if (mapped || supported.get(id).test(value)) {
+          mappedStick = mapped ? value : undefined;
+          joystick.set(key, mapped ? "4axis" : value);
+          continue;
+        }
+      }
+      if (["autofire", "swap34", "buttonwrap"].includes(key) && bool.test(value)) {
+        gameport[key] = enabled.test(value);
+        continue;
+      }
+      if (/^joy[12]axis[0-3]$/.test(key) && /^[0-3]$/.test(value)) {
+        gameport[key] = Number(value);
+        continue;
+      }
+      if (/^joy(?:1(?:deadzone|response)[12]|2(?:deadzone|response)1)$/.test(key)
+          && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) && Number.isFinite(Number(value))
+          && (key.includes("deadzone") ? +value <= 0.99 : +value > 0)) {
+        gameport[key] = Number(value);
+        calibrate = true;
+        continue;
+      }
+    }
     if (section === "mixer" && mixerChannel.test(key) && /^\d+$/.test(value) && +value <= 200) {
       mixer.set(key, value);
       continue;
     }
     switch (id) {
+      case "mixer.prebuffer":
+        if (/^\d+$/.test(value) && +value <= 100) {
+          browser.prebuffer = Number(value);
+          continue;
+        }
+        break;
+      case "mixer.swapstereo":
+        if (bool.test(value)) {
+          browser.swapStereo = enabled.test(value);
+          continue;
+        }
+        break;
       case "render.frameskip":
         if (/^\d+$/.test(value) && +value <= 10) {
           browser.frameSkip = Number(value);
@@ -283,6 +322,16 @@ export function translateConfig(text = "") {
   if (correctAspect !== undefined) emulator.set("aspect", correctAspect ? ratio : "none");
   if (emulator.has("aspect")) browser.applyAspect = true;
   if (emulator.has("filter")) browser.applyFilter = true;
+
+  if (calibrate || mappedStick === "fcs") {
+    // Apply the stick curve exactly once, before handing axes to DOS.
+    gameport.deadzone = parseInt(joystick.get("deadzone") ?? "10", 10);
+    joystick.set("deadzone", "0");
+  }
+  if (mappedStick || Object.keys(gameport).length) {
+    gameport.joysticktype = mappedStick ?? joystick.get("joysticktype") ?? "auto";
+    browser.gameport = gameport;
+  }
 
   const lines = [];
   for (const [name, settings] of native) {

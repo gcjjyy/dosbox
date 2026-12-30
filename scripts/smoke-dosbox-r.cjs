@@ -103,6 +103,7 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
   await page.addInitScript(() => {
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
+      if (message?.type === "boot") window.bootConfig = message.config;
       if (message?.type === "page") window.requestedPage = message.value;
       return send.call(this, message, ...rest);
     };
@@ -136,9 +137,22 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
   await button("한글 949").click();
   await button("닫기").click();
   await page.waitForFunction(() => window.requestedPage === 949);
+  await audio.click();
+  await audio.waitFor({ state: "hidden", timeout: 10000 });
   await page.evaluate(() => { window.requestedPage = null; });
   await button("설정 열기").click();
   await button("한글 949").click();
+  const volume = page.getByRole("slider", { name: "음량" });
+  const buffer = page.getByLabel("소리 버퍼", { exact: true });
+  assert.equal(await buffer.inputValue(), "25");
+  await buffer.selectOption("75");
+  assert.match(await page.evaluate(() => window.bootConfig), /prebuffer=25/);
+  await volume.press("Home");
+  await volume.press("ArrowRight");
+  await page.locator("details.opt-extra summary").click();
+  await page.getByLabel("게임패드", { exact: true }).selectOption("4axis_2");
+  await page.getByRole("checkbox", { name: "버튼 자동 연사" }).check();
+  assert.doesNotMatch(await page.evaluate(() => window.bootConfig), /joysticktype=4axis_2/);
   await button("닫기").click();
   await page.waitForFunction(() => window.requestedPage === 949);
   assert.equal(await page.evaluate(async () =>
@@ -152,6 +166,10 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
   await page.reload();
   await ready();
   await button("설정 열기").click();
+  assert.equal(await volume.inputValue(), "1");
+  assert.equal(await buffer.inputValue(), "75");
+  assert.match(await page.evaluate(() => window.bootConfig), /prebuffer=75/);
+  assert.match(await page.evaluate(() => window.bootConfig), /joysticktype=4axis_2\nautofire=true/);
   await button("목록 새로고침").click();
   await page.getByText(/DOS에서 폴더를 다시 열면/).waitFor();
   await button("켬").click();

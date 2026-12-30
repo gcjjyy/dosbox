@@ -1,5 +1,6 @@
 // app/components/DosFrame.tsx
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import type { AudioBufferMs, GamePort } from "../lib/options";
 import { readOverlay } from "../lib/dos-overlay";
 import { DosEmulator, type DosEmulatorOpts, type CommandInterface } from "../lib/dos-emulator";
 import { containWithin, type Size } from "../lib/viewport-layout";
@@ -10,6 +11,9 @@ export type { DosEmulator };
 export interface DosFrameProps {
   shortcuts?: DosEmulatorOpts["shortcuts"];
   codePage?: 437 | 949;
+  gamePort?: GamePort;
+  audioBufferMs?: AudioBufferMs;
+  autofire?: boolean;
   autoBoxDraw?: boolean;
   loadSave: (signal: AbortSignal) => Promise<Uint8Array | null>;
   driveUrl: string;
@@ -44,7 +48,9 @@ function useNarrowViewport(): boolean {
   return matches;
 }
 
-export function DosFrame({ shortcuts, codePage, autoBoxDraw, loadSave, driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle" }: DosFrameProps) {
+export function DosFrame({ shortcuts, audioBufferMs, gamePort, autofire, codePage, autoBoxDraw, loadSave, driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle" }: DosFrameProps) {
+  // Boot settings must not reset a running DOS session.
+  const bootSettings = useRef({ gamePort, autofire, audioBufferMs });
   const options = useRef({ codePage, autoBoxDraw });
   const running = useRef<DosEmulator | null>(null);
   useLayoutEffect(() => {
@@ -159,6 +165,12 @@ export function DosFrame({ shortcuts, codePage, autoBoxDraw, loadSave, driveUrl,
         onRestoreError?.();
       }
       if (cancelled || !ref.current) return;
+      const port = bootSettings.current;
+      if (port.audioBufferMs) config += "\n[mixer]\nprebuffer=" + port.audioBufferMs + "\n";
+      if (port.gamePort && (port.gamePort !== "auto" || port.autofire)) {
+        config += "\n[joystick]\njoysticktype=" + port.gamePort + "\n";
+        if (port.autofire && port.gamePort !== "ch" && port.gamePort !== "none") config += "autofire=true\n";
+      }
       const initial = options.current;
       if (initial.codePage) {
         config += "\n[dos]\ncodepage=" + initial.codePage + "\n";

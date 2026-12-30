@@ -40,28 +40,6 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   ]);
 }
 
-function resampleInterleaved(input: Float32Array, channels: number, ratio: number): Float32Array {
-  if (Math.abs(ratio - 1) < 0.001) return new Float32Array(input);
-  const frames = Math.floor(input.length / channels);
-  const outFrames = Math.max(1, Math.round(frames * ratio));
-  const out = new Float32Array(outFrames * channels);
-  const invRatio = frames / outFrames;
-  const lastFrame = frames - 1;
-  for (let frame = 0; frame < outFrames; frame++) {
-    const srcPos = frame * invRatio;
-    const srcFrame = Math.floor(srcPos);
-    const frac = srcPos - srcFrame;
-    const aFrame = Math.min(srcFrame, lastFrame);
-    const bFrame = Math.min(srcFrame + 1, lastFrame);
-    for (let ch = 0; ch < channels; ch++) {
-      const a = input[aFrame * channels + ch] ?? 0;
-      const b = input[bFrame * channels + ch] ?? a;
-      out[frame * channels + ch] = a + (b - a) * frac;
-    }
-  }
-  return out;
-}
-
 class EventHub implements CommandInterfaceEvents {
   private frameFns: Array<(rgb: Uint8Array | null, rgba: Uint8Array | null) => void> = [];
   private frameSizeFns: Array<(w: number, h: number) => void> = [];
@@ -101,6 +79,7 @@ export class DosEmulator {
   private vm: DosboxR | null = null;
   private ci: CommandInterface | null = null;
   private events = new EventHub();
+  private volume = 1;
   private audioCtx: AudioContext | null = null;
   private audioNode: AudioWorkletNode | null = null;
   private audioGate: DosAudioGate;
@@ -108,9 +87,6 @@ export class DosEmulator {
   private audioUnlockFlight = new SingleFlight<boolean>();
   private audioSessionUnsubscribe: (() => void) | null = null;
   private audioNodeProcessorError: ((event: Event) => void) | null = null;
-  private audioSourceRate = AUDIO_RATE;
-  private audioChannels = 2;
-  private resampleRatio = 1;
   private firstFrame = false;
   private frameWidth = 0;
   private frameHeight = 0;
@@ -207,7 +183,6 @@ export class DosEmulator {
       },
       onAspect: this.opts.onAspect,
       onFrame: (width, height) => this.handleFrame(width, height),
-      onAudio: (samples) => this.pushAudio(samples, 2),
       onIOError: (error) => console.warn("[dosbox-r] drive I/O", error),
       onError: (error) => { if (!this.exiting) this.opts.onError?.(error); },
       onExit: () => this.events.emitExit(),
@@ -268,20 +243,9 @@ export class DosEmulator {
     }
   }
 
-  private pushAudio(samples: Float32Array, channels: number): void {
-    const node = this.audioNode;
-    if (!node || samples.length === 0) return;
-    const toSend = resampleInterleaved(samples, channels, this.resampleRatio);
-    node.port.postMessage({ type: "audio", samples: toSend, channels }, [toSend.buffer]);
-  }
-
-  private async setupAudio(sourceRate: number): Promise<boolean> {
-    return this.audioSetupFlight.run(() => this.prepareAudioOutput(sourceRate));
-  }
-
   private async prepareAudioForGate(): Promise<boolean> {
     try {
-      return await this.setupAudio(this.audioSourceRate || AUDIO_RATE);
+      return await this.audioSetupFlight.run(() => this.prepareAudioOutput());
     } catch {
       this.reportAudioFailure("오디오 출력 준비 실패");
       return false;
@@ -299,16 +263,22 @@ export class DosEmulator {
   }
 
   private handleAudioSessionStateChange = (): void => {
-    if (this.exiting || audioSession.getSnapshot() !== "running") return;
+    if (this.exiting) return;
+    if (audioSession.getSnapshot() !== "running") {
+      if (this.audioNode) this.vm?.connectAudio(null);
+      this.reportAudioState();
+      return;
+    }
     void this.attachAudioIfUnlocked();
   };
 
-  private async prepareAudioOutput(sourceRate: number): Promise<boolean> {
+  private async prepareAudioOutput(): Promise<boolean> {
     if (this.exiting) return false;
     this.audioCtx ??= audioSession.getContext();
-    if (this.audioNode) return this.reportAudioState();
-
-    this.resampleRatio = this.audioCtx.sampleRate / sourceRate;
+    if (this.audioNode) {
+      this.vm?.connectAudio(this.audioNode);
+      return this.reportAudioState();
+    }
     if (!this.audioCtx.audioWorklet || typeof this.audioCtx.audioWorklet.addModule !== "function") {
       throw new Error("AudioWorklet API missing");
     }
@@ -321,7 +291,7 @@ export class DosEmulator {
       node = new AudioWorkletNode(this.audioCtx, PROCESSOR_NAME, {
         numberOfInputs: 0,
         numberOfOutputs: 1,
-        outputChannelCount: [this.audioChannels],
+        outputChannelCount: [2],
       });
     } catch {
       node = new AudioWorkletNode(this.audioCtx, PROCESSOR_NAME, {
@@ -330,6 +300,7 @@ export class DosEmulator {
       });
     }
 
+    node.parameters.get("volume")?.setValueAtTime(this.volume, this.audioCtx.currentTime);
     const processorError = () => this.handleAudioProcessorError(node);
     node.addEventListener("processorerror", processorError);
 
@@ -339,6 +310,7 @@ export class DosEmulator {
         this.disposeAudioNode(node, processorError);
         return false;
       }
+      if (this.audioCtx.state === "running") this.vm?.connectAudio(node);
       this.audioNode = node;
       this.audioNodeProcessorError = processorError;
       return this.reportAudioState();
@@ -360,7 +332,10 @@ export class DosEmulator {
     processorError: ((event: Event) => void) | null,
   ): void {
     if (processorError) node.removeEventListener("processorerror", processorError);
-    try { node.port.postMessage({ type: "reset" }); } catch { /* ignore */ }
+    try {
+      if (this.audioNode === node) this.vm?.connectAudio(null);
+      else node.port.postMessage({ type: "reset" });
+    } catch { /* A failed processor may already be detached. */ }
     try { node.disconnect(); } catch { /* ignore */ }
     if (this.audioNode === node) {
       this.audioNode = null;
@@ -372,6 +347,14 @@ export class DosEmulator {
     if (this.exiting) return;
     this.opts.onAudioState?.(false);
     this.opts.onAudioError?.(message);
+  }
+
+  setVolume(value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.volume = Math.min(1, Math.max(0, value));
+    if (!this.audioNode || !this.audioCtx) return;
+    // A short ramp avoids a step at the current sample as the slider moves.
+    this.audioNode.parameters.get("volume")?.setTargetAtTime(this.volume, this.audioCtx.currentTime, 0.008);
   }
 
   async unlockAudio(): Promise<boolean> {

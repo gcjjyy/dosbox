@@ -7,7 +7,7 @@ const src = resolve(process.argv[2] ?? "../dosbox-r/dist");
 const root = resolve("public/dosbox-r");
 const sdk = resolve("app/vendor/dosbox-r");
 const names = [
-  "index.js", "index.d.ts", "controls.js", "worker.js", "overlay.js", "config.js", "media.js", "imz.js",
+  "index.js", "index.d.ts", "controls.js", "worker.js", "audio-processor.js", "gameport.js", "overlay.js", "config.js", "media.js", "imz.js",
   "rust_dos_web.js", "rust_dos_web_bg.wasm", "LICENSE", "THIRD-PARTY-NOTICES",
   "SOURCE.txt", "dosbox-r-core-source.tar.gz",
 ];
@@ -19,7 +19,10 @@ await mkdir(sdk, { recursive: true });
 await mkdir(root, { recursive: true });
 for (let i = 0; i < files.length; i++) {
   const name = names[i];
-  await writeFile(resolve(name.startsWith("index.") || name === "controls.js" ? sdk : root, name), files[i]);
+  const to = name.startsWith("index.") || name === "controls.js" ? sdk : root;
+  await writeFile(name === "audio-processor.js"
+    ? resolve("public/dos-audio-processor.js")
+    : resolve(to, name), files[i]);
 }
 await writeFile(resolve(sdk, "version.ts"), 'export const engineId = "' + id + '";\n');
 console.log("DOSBox-R engine", id);

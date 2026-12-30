@@ -3,9 +3,24 @@
 import init, { Machine } from "./rust_dos_web.js";
 import { toUpper, fromUpper } from "./overlay.js";
 import { translateConfig } from "./config.js";
+import { createGameport } from "./gameport.js";
 import { localMedia } from "./media.js";
 
-let machine, memory;
+let machine, memory, gameport;
+let audioPort, sent = 0, played = 0;
+
+// The Rust mixer expects *unplayed* stereo frames at 44.1 kHz. Its empty
+// queue recovery inserts silence, so never pass zero as a placeholder.
+// Count in-flight transfers too. The worklet reports a cumulative cursor.
+const targetFrames = 44100 / 25;
+function connectAudio(port) {
+  audioPort?.close();
+  audioPort = port;
+  sent = played = 0;
+  if (port) port.onmessage = ({ data }) => {
+    if (port === audioPort && data > played && data <= sent) played = data;
+  };
+}
 let clock, lastRefresh, nextSave, dirty = false, changed = true;
 const drives = new Map();
 let firstError;
@@ -80,14 +95,19 @@ function request(base, path, range) {
   }
 }
 
-async function boot({ drives: mounts, config, commands, refreshMs, trackChanges }) {
+async function boot({ drives: mounts, config, commands, refreshMs, trackChanges, trackAudio }) {
   ({ memory } = await init());
   const translated = translateConfig(config);
   machine = new Machine(translated.config, [], []);
+  gameport = createGameport(machine, translated.gameport);
   if (translated.codePage) machine.set_code_page(translated.codePage);
   if (translated.autoBoxDraw !== undefined) machine.set_box_drawing(translated.autoBoxDraw);
+  // Keep the device prebuffer separate from the mixer's adaptive target.
+  // Hide this reserve from its drift controller, while still distinguishing
+  // a low queue from a dry one. A low queue must never be padded.
+  const reserve = Math.round(44.1 * (translated.prebuffer ?? 25));
   const interval = (translated.frameSkip ?? 0) + 1;
-  let frame = 0;
+  let frame = 0, lastDrop = 0;
   for (const { drive, label, url, overlay, readonly } of mounts) {
     const list = path => request(url, path);
     const read = (path, version, start, length) => request(url, path, { version, start, length });
@@ -109,17 +129,33 @@ async function boot({ drives: mounts, config, commands, refreshMs, trackChanges 
         for (const drive of drives.keys()) machine.refresh_remote(drive);
         lastRefresh = start;
       }
-      changed = machine.run_frame(0) || changed;
+      gameport.tick(start);
+      const pending = sent - played;
+      const queued = pending === 0 ? 0 : Math.max(1, pending - reserve);
+      changed = machine.run_frame(audioPort ? queued : targetFrames) || changed;
       if (inSetup || machine.settings_open()) syncSettings();
       const audio = machine.take_sound();
-      if (audio.length) {
+      if (audio.length && (audioPort || trackAudio)) {
         const n = audio.length / 2;
-        const samples = new Float32Array(audio.length);
+        const lead = audioPort && !pending ? reserve : 0;
+        const samples = new Float32Array((n + lead) * 2);
+        const left = translated.swapStereo ? n : 0;
+        const right = n - left;
         for (let i = 0; i < n; i++) {
-          samples[i * 2] = audio[i];
-          samples[i * 2 + 1] = audio[n + i];
+          samples[(lead + i) * 2] = audio[left + i];
+          samples[(lead + i) * 2 + 1] = audio[right + i];
         }
-        postMessage({ type: "audio", samples }, [samples.buffer]);
+        if (audioPort) {
+          // The mixer may discard one or more complete packets. Mark
+          // the next nonempty one so normal transients stay untouched.
+          const drops = machine.sound_drops();
+          if (pending && drops !== lastDrop) audioPort.postMessage("splice");
+          lastDrop = drops;
+          sent += n + lead;
+          audioPort.postMessage(samples, [samples.buffer]);
+        } else {
+          postMessage({ type: "audio", samples }, [samples.buffer]);
+        }
       }
       // Skip display transfers only. Keep running the CPU, audio and disk
       // notifications every tick. Retain the latest changed image meanwhile.
@@ -155,6 +191,7 @@ function fail(error) {
 self.onmessage = ({ data: m }) => {
   try {
     if (m.type === "boot") { boot(m).catch(fail); return; }
+    if (m.type === "audioPort") { connectAudio(m.port); return; }
     if (!machine) return;
     switch (m.type) {
       case "media":
@@ -172,7 +209,7 @@ self.onmessage = ({ data: m }) => {
         });
         break;
       case "rendered": dirty = false; break;
-      case "gamepad": machine.set_gamepad(m.slot, m.connected, m.axes, m.buttons); break;
+      case "gamepad": gameport.set(m.slot, m.connected, m.axes, m.buttons); break;
       case "setup": machine.toggle_settings(); syncSettings(); break;
       case "stats": machine.toggle_overlay(); break;
       case "wheel": if (inSetup) machine.settings_wheel(m.notches); break;

@@ -93,6 +93,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const onEmulator = useCallback((emu: DosEmulator | null) => {
     emulatorGenerationRef.current += 1;
     emulatorRef.current = emu;
+    emu?.setVolume(optionsRef.current.volume);
     setAudioUnlocking(false);
     setAudioStatus(null);
     if (!emu) {
@@ -395,7 +396,10 @@ export default function Index({ loaderData }: Route.ComponentProps) {
           <DosFrame
             driveUrl={loaderData.driveUrl}
             configUrl={loaderData.configUrl}
+            audioBufferMs={options.audioBufferMs}
             shortcuts={shortcuts}
+            gamePort={options.gamePort}
+            autofire={options.autofire}
             autoBoxDraw={options.autoBoxDraw}
             codePage={options.codePage}
             loadSave={loadSave}
@@ -488,6 +492,17 @@ export default function Index({ loaderData }: Route.ComponentProps) {
           onCyclesDown={onCyclesDown}
           canvasVAlign={options.canvasVAlign}
           onCanvasVAlignChange={(v) => setOption("canvasVAlign", v)}
+          volume={options.volume}
+          audioBufferMs={options.audioBufferMs}
+          onAudioBuffer={ms => setOption("audioBufferMs", ms)}
+          onVolume={value => {
+            setOption("volume", value);
+            emulatorRef.current?.setVolume(value);
+          }}
+          gamePort={options.gamePort}
+          onGamePort={value => setOption("gamePort", value)}
+          autofire={options.autofire}
+          onAutofire={enabled => setOption("autofire", enabled)}
           keyboardOpacity={options.keyboardOpacity}
           onKeyboardOpacityChange={(v) => setOption("keyboardOpacity", v)}
         />

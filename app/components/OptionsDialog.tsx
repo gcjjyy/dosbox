@@ -2,7 +2,7 @@ import { Minus, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ResolutionPicker, type ResolutionId } from "./ResolutionPicker";
 import { CYCLES_MIN, CYCLES_MAX } from "../lib/cpu-cycles";
-import type { CanvasVAlign } from "../lib/options";
+import { GAME_PORTS, type GamePort, type AudioBufferMs, type CanvasVAlign } from "../lib/options";
 
 export type Playback = "normal" | "paused" | "fast";
 
@@ -28,6 +28,14 @@ export interface OptionsDialogProps {
   onCyclesDown: () => void;
   canvasVAlign: CanvasVAlign;
   onCanvasVAlignChange: (v: CanvasVAlign) => void;
+  audioBufferMs: AudioBufferMs;
+  onAudioBuffer: (ms: AudioBufferMs) => void;
+  volume: number;
+  onVolume: (level: number) => void;
+  gamePort: GamePort;
+  onGamePort: (port: GamePort) => void;
+  autofire: boolean;
+  onAutofire: (enabled: boolean) => void;
   keyboardOpacity: number;
   onKeyboardOpacityChange: (v: number) => void;
 }
@@ -54,6 +62,7 @@ export function OptionsDialog({
   onCyclesDown,
   canvasVAlign,
   onCanvasVAlignChange,
+  volume, onVolume, audioBufferMs, onAudioBuffer, gamePort, onGamePort, autofire, onAutofire,
   keyboardOpacity,
   onKeyboardOpacityChange,
 }: OptionsDialogProps) {
@@ -113,6 +122,27 @@ export function OptionsDialog({
           </div>
         </div>
 
+        <div className="opt-row">
+          <span className="opt-label">음량</span>
+          <div className="opt-range-wrap">
+            <input className="opt-range" type="range" min={0} max={100}
+              aria-label="음량" value={Math.round(volume * 100)}
+              onChange={e => onVolume(e.currentTarget.valueAsNumber / 100)} />
+            <span className="opt-range-val">{Math.round(volume * 100)}%</span>
+          </div>
+        </div>
+        <div className="opt-row">
+          <label className="opt-label" htmlFor="audio-buffer">소리 버퍼</label>
+          <select id="audio-buffer" className="opt-port" value={audioBufferMs} aria-describedby="buffer-help"
+            onChange={e => onAudioBuffer(Number(e.currentTarget.value) as AudioBufferMs)}>
+            <option value={25}>기본 · 25 ms</option>
+            <option value={75}>넉넉하게 · 75 ms</option>
+            <option value={100}>최대 · 100 ms</option>
+          </select>
+        </div>
+        <p className="opt-drive-info" id="buffer-help">
+          소리가 끊기면 버퍼를 늘려 보세요. 다음 부팅부터 소리가 조금 늦게 나옵니다.
+        </p>
         <div className="opt-row">
           <span className="opt-label">화면 세로 위치</span>
           <div className="opt-seg" role="group" aria-label="화면 세로 위치">
@@ -189,7 +219,21 @@ export function OptionsDialog({
             : "서버 변경 사항은 최대 5초 뒤에 폴더를 다시 열면 표시됩니다."}
         </p>
         <details className="opt-extra">
-          <summary>실행 속도, 테두리 및 키 매핑</summary>
+          <summary>실행 속도, 테두리, 게임패드 및 키 매핑</summary>
+          <div className="opt-row">
+            <label className="opt-label" htmlFor="game-port">게임패드</label>
+            <select id="game-port" className="opt-port" value={gamePort}
+              onChange={e => onGamePort(e.currentTarget.value as GamePort)}>
+              {Object.entries(GAME_PORTS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </div>
+          {gamePort !== "none" && gamePort !== "ch" && (
+            <label className="opt-row">
+              <span className="opt-label">버튼 자동 연사</span>
+              <input type="checkbox" checked={autofire} onChange={e => onAutofire(e.currentTarget.checked)} />
+            </label>
+          )}
+          <p className="opt-drive-info">게임패드 설정은 다음 부팅부터 적용됩니다.</p>
           {codePage === 949 && (
             <div className="opt-row">
               <span className="opt-label">CP437 테두리 자동 감지</span>

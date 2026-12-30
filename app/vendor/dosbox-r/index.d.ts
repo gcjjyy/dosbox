@@ -26,6 +26,7 @@ export interface Options {
   /** Requested display width / height, or null for native pixels. */
   onAspect?(ratio: number | null): void;
   onFrame?(width: number, height: number): void;
+  /** Raw PCM when a playback worklet is not connected. */
   onAudio?(interleavedStereo44100: Float32Array): void;
   onError?(error: Error): void;
   onIOError?(error: Error, status: number): void;
@@ -36,6 +37,9 @@ export interface Options {
 export class DosboxR {
   constructor(options: Options);
   start(): Promise<string[]>;
+  /** Link audio-processor.js directly to the VM worker, or disconnect with null. */
+  connectAudio(node: AudioWorkletNode | null): void;
+  /** Button bits 0–3 are A/B/X/Y, 4–7 are D-pad, 8–15 are standard buttons 4–11. */
   gamepad(slot: 0 | 1, connected: boolean, axes: Float32Array, buttons: number): void;
   key(code: string, down: boolean, key?: string, altGraph?: boolean): void;
   move(x: number, y: number): void;

@@ -12,6 +12,7 @@ export class DosboxR {
   #context;
   #initialAspect;
   #initialFilter;
+  #audioNode;
   #start;
   #pending = new Map();
   #sequence = 0;
@@ -93,7 +94,7 @@ export class DosboxR {
       this.#start = { resolve, reject };
       try {
         worker.postMessage({ type: "boot", drives, config: o.config ?? "[emulator]\ncycles=10000\n",
-          commands: o.commands ?? [], refreshMs: o.refreshMs ?? 5000, trackChanges: !!o.onChange });
+          commands: o.commands ?? [], refreshMs: o.refreshMs ?? 5000, trackChanges: !!o.onChange, trackAudio: !!o.onAudio });
       } catch (error) { this.#fail(error); }
     });
   }
@@ -102,6 +103,21 @@ export class DosboxR {
     const starting = !!this.#start;
     this.destroy(error);
     if (!starting) this.#options.onError?.(error);
+  }
+
+  connectAudio(node) {
+    if (node === this.#audioNode) return;
+    this.#audioNode?.port.postMessage({ type: "reset" });
+    this.#audioNode = undefined;
+    if (!node) {
+      this.#worker?.postMessage({ type: "audioPort", port: null });
+      return;
+    }
+    if (!this.#worker) throw new Error("VM not running");
+    const { port1, port2 } = new MessageChannel();
+    node.port.postMessage({ type: "connect", port: port1 }, [port1]);
+    this.#worker.postMessage({ type: "audioPort", port: port2 }, [port2]);
+    this.#audioNode = node;
   }
 
   gamepad(slot, connected, axes, buttons) {
@@ -166,6 +182,7 @@ export class DosboxR {
       this.#options.canvas.style.imageRendering = this.#initialFilter;
       this.#initialFilter = undefined;
     }
+    if (this.#audioNode) this.connectAudio(null);
     this.#worker?.terminate();
     this.#worker = undefined;
     this.#start?.reject(error);

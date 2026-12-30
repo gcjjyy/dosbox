@@ -21,6 +21,8 @@ DOSBox-R changes, 2026-12-30
   * Enabled DOSCONFIG floppy boot at the built-in DOS prompt.
   * Added per-machine CP949 selection, DOS double-byte character services,
     Korean text-mode glyphs, command input and file name handling.
+  * Added CP949 DOS short name support for FAT floppy images.
+  * Exposed mixer drop events to smooth discontinuities in browser audio.
   * Added optional CP437 frame detection on CP949 text screens.
   * Enabled the upstream CJK font feature. See THIRD-PARTY-NOTICES
     sections 5 and 8 for Unifont and the Unicode mapping data.

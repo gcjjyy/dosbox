@@ -1,6 +1,7 @@
 // Gamepad "standard" mapping: A/B/X/Y, then D-pad up/down/left/right.
-// The DOS game port handles dead zones and uses the D-pad for a resting stick.
-const buttons = [0, 1, 2, 3, 12, 13, 14, 15];
+// Retain the original eight bits. The worker can also wrap buttons 4–11
+// and any additional host buttons across the emulated switches.
+const buttonBits = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5, 6, 7];
 
 function sendPad(vm, slot, pad) {
   const axes = new Float32Array(4);
@@ -10,8 +11,8 @@ function sendPad(vm, slot, pad) {
       const value = pad.axes[i];
       if (Number.isFinite(value)) axes[i] = Math.min(1, Math.max(-1, value));
     }
-    for (let i = 0; i < buttons.length; i++) {
-      if (pad.buttons[buttons[i]]?.pressed) mask |= 1 << i;
+    for (let i = 0; i < Math.min(32, pad.buttons.length); i++) {
+      if (pad.buttons[i]?.pressed) mask |= 1 << (buttonBits[i] ?? i);
     }
   }
   vm.gamepad(slot, !!pad, axes, mask);

@@ -14,6 +14,7 @@ describe("options", () => {
 
   it("defaults: cycles 10000, valign middle, opacity 1, resolution 640x480", () => {
     expect(DEFAULT_OPTIONS).toEqual({
+      volume: 1, audioBufferMs: 25, gamePort: "auto", autofire: false,
       codePage: 949,
       autoBoxDraw: true,
       autoSave: false,
@@ -32,6 +33,7 @@ describe("options", () => {
       keyboardOpacity: 0.5,
     });
     expect(parseOptions(raw)).toEqual({
+      volume: 1, audioBufferMs: 25, gamePort: "auto", autofire: false,
       codePage: 949,
       autoBoxDraw: true,
       autoSave: false,
@@ -40,6 +42,18 @@ describe("options", () => {
       canvasVAlign: "top",
       keyboardOpacity: 0.5,
     });
+  });
+
+  it("rejects arbitrary game port strings before composing the INI and clamps volume", () => {
+    const o = parseOptions(JSON.stringify({ volume: -1, gamePort: "ch\n[autoexec]\ncls", autofire: "true" }));
+    expect(o).toMatchObject({ volume: 0, gamePort: "auto", autofire: false });
+    expect(parseOptions('{"gamePort":"toString"}').gamePort).toBe("auto");
+  });
+
+  it("accepts only supported playback buffer sizes", () => {
+    expect(parseOptions('{"audioBufferMs":100}').audioBufferMs).toBe(100);
+    expect(parseOptions('{"audioBufferMs":"75"}').audioBufferMs).toBe(25);
+    expect(parseOptions('{"audioBufferMs":999}').audioBufferMs).toBe(25);
   });
 
   it("preserves valid saved cycle values when the default changes", () => {
@@ -55,6 +69,7 @@ describe("options", () => {
       keyboardOpacity: 5,
     });
     expect(parseOptions(raw)).toEqual({
+      volume: 1, audioBufferMs: 25, gamePort: "auto", autofire: false,
       codePage: 949,
       autoBoxDraw: true,
       autoSave: false,
@@ -75,7 +90,7 @@ describe("options", () => {
   });
 
   it("round-trips through serialize/parse", () => {
-    const o = { autoBoxDraw: false, codePage: 437 as const, autoSave: true, cycles: 6000, resolutionId: "fullscreen" as const, canvasVAlign: "bottom" as const, keyboardOpacity: 0 };
+    const o = { volume: 0.45, audioBufferMs: 75 as const, gamePort: "4axis_2" as const, autofire: true, autoBoxDraw: false, codePage: 437 as const, autoSave: true, cycles: 6000, resolutionId: "fullscreen" as const, canvasVAlign: "bottom" as const, keyboardOpacity: 0 };
     expect(parseOptions(serializeOptions(o))).toEqual(o);
   });
 });

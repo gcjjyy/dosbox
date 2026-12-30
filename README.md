@@ -90,12 +90,24 @@ and revokes all of its sessions. Guest browser data remains separate.
   ejecting or reloading. Images stay local. Files copied onto C may be saved.
   At the built-in DOS prompt, `BOOT -L A` starts a bootable disk inserted
   in A. Save first. An external OS cannot use the remote directory drive.
+  The built-in DOS supports Korean CP949 short names on FAT floppies.
+  The stem allows eight encoded bytes and the extension allows three.
 * DOS starts with CP949. Set **설정 → DOS 문자셋** to CP437 for Western line art.
   Use **DOS 문자 입력** to send text composed by a Korean input method.
   Enter runs the command. Programs that draw their own graphics or read raw
   key scans may need their own language support. The interface font is
   independent of the emulated VGA font.
-* Use **설정 → 실행 속도, 테두리 및 키 매핑** for pause, acceleration and plain keyboard
+* Press the speaker button to enable sound. **설정 → 음량** controls the
+  playback level from 0 to 100% on this device. The audio worklet receives
+  samples directly from the emulator worker and reports how many frames it
+  has played, even during a temporary pause in the browser UI.
+  If audio cuts out under load, increase **설정 → 소리 버퍼** from the
+  default 25 ms to 75 or 100 ms. This adds playback latency and takes
+  effect on the next boot. Save your work before reloading.
+* Under **설정 → 실행 속도, 테두리, 게임패드 및 키 매핑**, select a gamepad
+  profile and optional autofire. These settings take effect at the next
+  boot. Save your work and export any edited disk before reloading.
+* Use the same settings panel for pause, acceleration and plain keyboard
   bindings from DOSBox-X .map files. This mapping lasts until reload.
   Standard gamepads are polled when the DOS canvas has focus.
   Press Ctrl+F10 to capture the mouse for relative motion. Escape releases it.

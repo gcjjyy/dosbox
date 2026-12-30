@@ -9,7 +9,20 @@ import { DEFAULT_CYCLES, clampCycles } from "./cpu-cycles";
 
 export type CanvasVAlign = "top" | "middle" | "bottom";
 
+export const GAME_PORTS = {
+  auto: "자동", "2axis": "2축 · 2인", "4axis": "4축 · 1인", "4axis_2": "4축 · 두 번째 패드",
+  fcs: "Thrustmaster FCS", ch: "CH Flightstick", none: "사용 안 함",
+} as const;
+
+export type GamePort = keyof typeof GAME_PORTS;
+
+export type AudioBufferMs = 25 | 75 | 100;
+
 export interface Options {
+  audioBufferMs: AudioBufferMs;
+  volume: number;
+  gamePort: GamePort;
+  autofire: boolean;
   codePage: 437 | 949;
   autoBoxDraw: boolean;
   autoSave: boolean;
@@ -20,6 +33,10 @@ export interface Options {
 }
 
 export const DEFAULT_OPTIONS: Options = {
+  volume: 1,
+  audioBufferMs: 25,
+  gamePort: "auto",
+  autofire: false,
   codePage: 949,
   autoBoxDraw: true,
   autoSave: false,
@@ -38,8 +55,8 @@ function isResolutionId(v: unknown): v is ResolutionId {
 function isVAlign(v: unknown): v is CanvasVAlign {
   return v === "top" || v === "middle" || v === "bottom";
 }
-function clamp01(n: unknown): number {
-  if (typeof n !== "number" || Number.isNaN(n)) return DEFAULT_OPTIONS.keyboardOpacity;
+function clamp01(n: unknown, fallback: number): number {
+  if (typeof n !== "number" || Number.isNaN(n)) return fallback;
   return Math.max(0, Math.min(1, n));
 }
 
@@ -63,6 +80,12 @@ export function parseOptions(raw: string | null, legacyResolution?: string | nul
       : DEFAULT_OPTIONS.resolutionId;
 
   return {
+    audioBufferMs: obj.audioBufferMs === 75 || obj.audioBufferMs === 100
+      ? obj.audioBufferMs : DEFAULT_OPTIONS.audioBufferMs,
+    volume: clamp01(obj.volume, DEFAULT_OPTIONS.volume),
+    gamePort: typeof obj.gamePort === "string" && Object.hasOwn(GAME_PORTS, obj.gamePort)
+      ? obj.gamePort as GamePort : DEFAULT_OPTIONS.gamePort,
+    autofire: obj.autofire === true,
     autoBoxDraw: obj.autoBoxDraw !== false,
     codePage: obj.codePage === 437 ? 437 : DEFAULT_OPTIONS.codePage,
     autoSave: obj.autoSave === true,
@@ -71,7 +94,7 @@ export function parseOptions(raw: string | null, legacyResolution?: string | nul
       : DEFAULT_OPTIONS.cycles,
     resolutionId,
     canvasVAlign: isVAlign(obj.canvasVAlign) ? obj.canvasVAlign : DEFAULT_OPTIONS.canvasVAlign,
-    keyboardOpacity: obj.keyboardOpacity === undefined ? DEFAULT_OPTIONS.keyboardOpacity : clamp01(obj.keyboardOpacity),
+    keyboardOpacity: clamp01(obj.keyboardOpacity, DEFAULT_OPTIONS.keyboardOpacity),
   };
 }
 

@@ -1,78 +1,97 @@
-// AudioWorkletProcessor for DOSBox PCM. The emulator pushes interleaved
-// Float32 chunks; the audio thread drains them at the AudioContext rate.
+// 44.1 kHz stereo from the VM, consumed on the audio rendering thread.
+// A single fractional source position spans all incoming packets, even
+// when the device clock runs at 48 or 96 kHz. No per-packet rounding.
+const RATE = 44100;
+const SIZE = 16384;
+const MASK = SIZE - 1;
+const RAMP = 96; // about 2 ms at a stream boundary or mixer cut
 
 class DosAudioProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [{ name: "volume", defaultValue: 1, minValue: 0, maxValue: 1 }];
+  }
+
   constructor() {
     super();
-    this._queue = [];
-    this._queuedFrames = 0;
-    this._channels = 1;
-    this._primed = false;
-    this._primeFrames = 2048;
-    this._maxFrames = 6144;
-
-    this.port.onmessage = (event) => {
-      const data = event.data;
-      if (data && data.type === "reset") {
-        this._reset();
-        return;
-      }
-      if (!data || data.type !== "audio" || !(data.samples instanceof Float32Array)) return;
-      const channels = data.channels === 1 ? 1 : 2;
-      const samples = data.samples;
-      const frames = Math.floor(samples.length / channels);
-      if (frames <= 0) return;
-      if (channels !== this._channels) {
-        this._reset();
-        this._channels = channels;
-      }
-      while (this._queuedFrames + frames > this._maxFrames && this._queue.length > 0) {
-        const head = this._queue[0];
-        const headFrames = Math.floor((head.samples.length - head.offset) / this._channels);
-        this._queuedFrames -= headFrames;
-        this._queue.shift();
-      }
-      this._queue.push({ samples, offset: 0 });
-      this._queuedFrames += frames;
+    this.pcm = new Float32Array(SIZE * 2);
+    this.step = RATE / sampleRate;
+    this.source = null;
+    this.port.onmessage = ({ data }) => {
+      if (data.type === "reset") this.bind(null);
+      if (data.type === "connect") this.bind(data.port);
     };
   }
 
-  _reset() {
-    this._queue.length = 0;
-    this._queuedFrames = 0;
-    this._primed = false;
-  }
-
-  process(_inputs, outputs) {
-    const output = outputs[0];
-    if (!output || output.length === 0) return true;
-    const need = output[0].length;
-    if (!this._primed) {
-      if (this._queuedFrames >= this._primeFrames) this._primed = true;
-      else return true;
-    }
-
-    for (let i = 0; i < output.length; i++) output[i].fill(0);
-
-    let written = 0;
-    while (written < need && this._queue.length > 0) {
-      const head = this._queue[0];
-      const availableFrames = Math.floor((head.samples.length - head.offset) / this._channels);
-      const takeFrames = Math.min(need - written, availableFrames);
-      for (let frame = 0; frame < takeFrames; frame++) {
-        const src = head.offset + frame * this._channels;
-        for (let ch = 0; ch < output.length; ch++) {
-          const srcCh = this._channels === 1 ? 0 : Math.min(ch, this._channels - 1);
-          output[ch][written + frame] = head.samples[src + srcCh] || 0;
+  bind(source) {
+    this.source?.close();
+    this.source = source;
+    this.position = this.written = this.reported = this.gain = 0;
+    this.splice = false;
+    this.overlap = 0;
+    if (source) source.onmessage = ({ data }) => {
+      if (source !== this.source) return;
+      if (data === "splice") {
+        this.splice = true;
+        return;
+      }
+      const count = data.length / 2;
+      // Blend a late packet into the unplayed tail only when the VM
+      // discarded samples. The worker still counts both source ranges.
+      const blend = this.splice ? Math.min(RAMP, count, this.written - Math.ceil(this.position)) : 0;
+      this.splice = false;
+      this.overlap += blend;
+      const start = this.written - blend;
+      this.written = start + count;
+      // With normal flow control the mixer stays under 150 ms. Bound
+      // latency if a device is suspended while messages are in flight.
+      if (this.written - this.position > SIZE) {
+        this.position = this.written - RATE / 10;
+        this.gain = 0;
+      }
+      for (let i = Math.max(0, count - SIZE); i < count; i++) {
+        const offset = ((start + i) & MASK) * 2;
+        if (i < blend) {
+          const t = (i + 1) / (blend + 1);
+          this.pcm[offset] += (data[i * 2] - this.pcm[offset]) * t;
+          this.pcm[offset + 1] += (data[i * 2 + 1] - this.pcm[offset + 1]) * t;
+        } else {
+          this.pcm[offset] = data[i * 2];
+          this.pcm[offset + 1] = data[i * 2 + 1];
         }
       }
-      head.offset += takeFrames * this._channels;
-      this._queuedFrames -= takeFrames;
-      written += takeFrames;
-      if (head.offset >= head.samples.length) this._queue.shift();
-    }
+    };
+  }
 
-    if (written < need) this._primed = false;
+  process(_inputs, outputs, { volume }) {
+    const output = outputs[0];
+    if (!this.source || !output?.length || this.position >= this.written) return true;
+    const left = output[0], right = output[1];
+    let pos = this.position;
+    for (let i = 0; i < left.length && pos < this.written; i++, pos += this.step) {
+      const frame = Math.floor(pos), frac = pos - frame;
+      const a = (frame & MASK) * 2;
+      const b = frame + 1 < this.written ? ((frame + 1) & MASK) * 2 : a;
+      // A dry queue starts with mixer and device padding. Save the ramp
+      // for the first actual sound, including after unlocking the device.
+      if (!this.gain && !(this.pcm[a] || this.pcm[a + 1] || this.pcm[b] || this.pcm[b + 1])) continue;
+      const gain = this.gain = Math.min(1, this.gain + this.step / RAMP, (this.written - pos) / RAMP);
+      const level = gain * (volume.length === 1 ? volume[0] : volume[i]);
+      const l = (this.pcm[a] + (this.pcm[b] - this.pcm[a]) * frac) * level;
+      const r = (this.pcm[a + 1] + (this.pcm[b + 1] - this.pcm[a + 1]) * frac) * level;
+      left[i] = right ? l : (l + r) * 0.5;
+      if (right) right[i] = r;
+    }
+    // Web Audio clears every output block before calling process().
+    if (pos >= this.written) {
+      pos = this.written;
+      this.gain = 0;
+    }
+    this.position = pos;
+    const played = Math.floor(pos) + this.overlap;
+    if (played - this.reported >= 220 || pos === this.written) {
+      this.source.postMessage(played);
+      this.reported = played;
+    }
     return true;
   }
 }

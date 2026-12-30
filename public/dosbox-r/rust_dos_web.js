@@ -1175,6 +1175,14 @@ export class Machine {
         return ret !== 0;
     }
     /**
+     * Count late mixer cuts so the device can smooth only broken joins.
+     * @returns {number}
+     */
+    sound_drops() {
+        const ret = wasm.machine_sound_drops(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * The save state of a key, if there is one.
      * @param {string} key
      * @returns {Uint8Array | undefined}

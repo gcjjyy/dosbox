@@ -30,6 +30,7 @@ class FakeWorker {
 class FakeAudioContext extends EventTarget {
   state: AudioContextState = "suspended";
   sampleRate = 44100;
+  currentTime = 0;
   destination = {} as AudioDestinationNode;
   addModule = vi.fn<() => Promise<void>>(async () => undefined);
   audioWorklet = { addModule: this.addModule };
@@ -52,6 +53,7 @@ class FakeAudioContext extends EventTarget {
 class FakeAudioWorkletNode extends EventTarget {
   static instances: FakeAudioWorkletNode[] = [];
   port = { postMessage: vi.fn() };
+  parameters = new Map([["volume", { setValueAtTime: vi.fn(), setTargetAtTime: vi.fn() }]]);
   connect = vi.fn();
   disconnect = vi.fn();
 
@@ -446,17 +448,33 @@ describe("DOSBox-R audio output lifecycle", () => {
     expect(vm.emulator.isAudioRunning()).toBe(true);
   });
 
-  it("sends interleaved worker samples to the shared worklet only after unlock", async () => {
+  it("connects the VM directly to the worklet only during playback", async () => {
     const { worker, emulator, ci } = await boot();
     expect(ci.soundFrequency()).toBe(44100);
-    const samples = Float32Array.of(0.5, -0.5, 0.25, -0.25);
-    worker.emit({ type: "audio", samples });
-    expect(FakeAudioWorkletNode.instances).toHaveLength(0);
+    expect(worker.messages.some(message => message.type === "audioPort")).toBe(false);
     await emulator.unlockAudio();
-    worker.emit({ type: "audio", samples });
     const node = FakeAudioWorkletNode.instances[0];
     expect(node.context).toBe(audioSession.getContext());
-    expect(node.port.postMessage).toHaveBeenCalledWith({ type: "audio", samples, channels: 2 }, expect.any(Array));
+    expect(node.port.postMessage).toHaveBeenCalledWith(
+      { type: "connect", port: expect.any(MessagePort) }, [expect.any(MessagePort)]);
+    expect(worker.messages.at(-1)).toMatchObject({ type: "audioPort", port: expect.any(MessagePort) });
+    await context.suspend();
+    expect(worker.messages.at(-1)).toEqual({ type: "audioPort", port: null });
+    expect(node.port.postMessage).toHaveBeenCalledWith({ type: "reset" });
+    await emulator.unlockAudio();
+    expect(worker.messages.at(-1)).toMatchObject({ type: "audioPort", port: expect.any(MessagePort) });
+    expect(FakeAudioWorkletNode.instances).toHaveLength(1);
+  });
+
+  it("starts at the stored volume and ramps level changes on the audio clock", async () => {
+    const { emulator } = await boot();
+    emulator.setVolume(0.35);
+    await emulator.unlockAudio();
+    const level = FakeAudioWorkletNode.instances[0].parameters.get("volume")!;
+    expect(level.setValueAtTime).toHaveBeenCalledWith(0.35, 0);
+    context.currentTime = 1.5;
+    emulator.setVolume(0);
+    expect(level.setTargetAtTime).toHaveBeenCalledWith(0, 1.5, 0.008);
   });
 
   it("hands a pending explicit unlock to the replacement emulator", async () => {
