@@ -1,10 +1,20 @@
 @import "tailwindcss";
 
+/* Local Noto Sans KR subset for the web controls, licensed in /fonts/OFL.txt. */
+@font-face {
+  font-family: "DOSBox UI KR";
+  src: url("/fonts/dosbox-ui-ko.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+3130-318F, U+AC00-D7A3;
+}
+
 @theme {
   /* Modern, distinctive sans (NOT Inter / Roboto). Geist Sans is the display
      and body face; JetBrains Mono carries the technical voice. */
-  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Geist", "DOSBox UI KR", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "DOSBox UI KR", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Midnight navy palette. Background drifts slightly warmer-blue toward
      center so it doesn't read as flat black. */

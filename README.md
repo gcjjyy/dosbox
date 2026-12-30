@@ -77,6 +77,12 @@ is distributed under GPL-3.0-or-later as detailed in
 touch, keyboard, settings, authentication and management APIs belong to
 this service. No DOS applications are bundled with it.
 
+The Korean web controls use a [Noto Sans KR](https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosanskr)
+subset distributed with its [font license](public/fonts/OFL.txt). When adding
+Korean UI text, regenerate the WOFF2 from the original variable font with
+`python3 scripts/subset-korean.py 'NotoSansKR[wght].ttf'` using Python
+and `fonttools[woff]`. The font applies to the web interface only.
+
 To run a production browser smoke test after building, use Node 22 and
 Chromium. The test creates an isolated server root and a temporary browser
 profile. It covers legacy saves, IndexedDB, automatic saving and cancelling

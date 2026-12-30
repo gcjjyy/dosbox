@@ -97,6 +97,8 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
 
   await page.goto(origin);
   await ready();
+  assert.equal(await page.evaluate(async () =>
+    (await document.fonts.load('12px "DOSBox UI KR"', "설정")).length), 1);
   await copy("guest.dat", "manual.dat");
   await button("이 브라우저에 저장").click();
   await page.getByText(/저장됨/).waitFor();
