@@ -31,6 +31,7 @@ export interface Options {
 export class DosboxR {
   constructor(options: Options);
   start(): Promise<string[]>;
+  gamepad(slot: 0 | 1, connected: boolean, axes: Float32Array, buttons: number): void;
   key(code: string, down: boolean, key?: string, altGraph?: boolean): void;
   move(x: number, y: number): void;
   relative(dx: number, dy: number): void;
@@ -38,6 +39,11 @@ export class DosboxR {
   releaseInput(): void;
   pause(paused: boolean): void;
   setCycles(cycles: number): void;
+  setCodePage(value: 437 | 949): void;
+  textLines(): Promise<string[]>;
+  /** Return a PNG of the current guest screen. */
+  screenshot(): Promise<Uint8Array>;
+  fastForward(enabled: boolean): void;
   typeText(text: string): void;
   refresh(drive?: string): void;
   snapshot(drive?: string): Promise<Overlay>;
@@ -48,3 +54,13 @@ export class DosboxR {
   exportFloppy(drive: "A" | "B"): Promise<Uint8Array>;
   destroy(): void;
 }
+
+export function attachControls(vm: DosboxR, canvas: HTMLCanvasElement, options?: {
+  keyboard?: boolean;
+  keys?: Record<string, string | null>;
+  gamepads?: boolean;
+}): () => void;
+export function parseMapper(text: string, format?: "sdl1" | "sdl2"): {
+  keys: Record<string, string | null>;
+  warnings: string[];
+};

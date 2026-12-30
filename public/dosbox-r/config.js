@@ -1,7 +1,10 @@
 // DOSBox-X 2026.12.01 options that have equivalents in the web core.
 // Keep native options available for settings with no DOSBox-X counterpart.
-const sections = new Set(["emulator", "sound", "autoexec", "dosbox", "cpu", "sblaster", "dos"]);
+const soundSections = new Set(["sound", "sblaster", "emu8k", "gus", "speaker", "midi"]);
+const sections = new Set(["emulator", "autoexec", "dosbox", "cpu", "dos", "config", "mixer", "joystick", ...soundSections]);
 const bool = /^(true|on|yes|1|false|off|no|0)$/;
+const enabled = /^(true|on|yes|1)$/;
+const mixerChannel = /^(master|speaker|sb|fm|gus|midi|cdaudio|disknoise|lptdac|tandy|awe32|monitor|modem)$/;
 const supported = new Map([
   ["dosbox.machine", /^(svga|svga_s3|svga_s3virge|svga_s3virgevx|svga_et4000|vga|ega|cga|pcjr|tandy|hercules)$/],
   ["cpu.core", /^(auto|normal)$/],
@@ -18,6 +21,16 @@ const supported = new Map([
   ["sblaster.hdma", /^[567]$/],
   ["sblaster.oplmode", /^(auto|opl2|opl3|dualopl2)$/],
   ["sblaster.cms", bool],
+  ["emu8k.memsize", /^(0|512|1024|2048|4096|8192|12288|16384|28672)$/],
+  ["gus.gus", bool],
+  ["gus.gusbase", /^(0x)?2[12456]0$/],
+  ["gus.gusirq", /^(2|3|5|7|11|12|15)$/],
+  ["gus.gusdma", /^[13567]$/],
+  ["speaker.tandy", /^(auto|on|off)$/],
+  ["speaker.pcspeaker clock gate enable at startup", bool],
+  ["midi.mididevice", /^(auto|none)$/],
+  ["joystick.joysticktype", /^(auto|2axis|4axis|none|mouse)$/],
+  ["joystick.deadzone", /^([0-9]|[1-8][0-9]|90)\s*%?$/],
 ]);
 const renamed = new Map([
   ["cpu.cputype", "cpu"],
@@ -25,6 +38,9 @@ const renamed = new Map([
   ["dos.ver", "dos_version"],
   ["dos.keyboardlayout", "keyboard_layout"],
   ["sblaster.oplmode", "opl"],
+  ["emu8k.memsize", "awe32ram"],
+  ["speaker.pcspeaker clock gate enable at startup", "pit2_gate_at_start"],
+  ["midi.mididevice", "midisynth"],
 ]);
 
 // The SDK attaches C: before Machine.boot(), which automatically queues
@@ -36,8 +52,13 @@ export function translateConfig(text = "") {
   const warnings = [];
   const emulator = new Map();
   const sound = new Map();
+  const mixer = new Map();
+  const joystick = new Map();
+  const native = new Map([["emulator", emulator], ["sound", sound], ["mixer", mixer], ["joystick", joystick]]);
+  const environment = new Map();
   const autoexec = [];
   let section = "";
+  let codePage;
 
   for (const [i, raw] of text.split(/\r\n?|\n/).entries()) {
     const line = raw.trim();
@@ -56,6 +77,7 @@ export function translateConfig(text = "") {
       continue;
     }
     if (section && !sections.has(section)) continue;
+    if (section === "config" && /^rem(?:\s|=|$)/i.test(line)) continue;
     const eq = line.indexOf("=");
     if (!section || eq < 1) {
       warn("expected a setting under a section");
@@ -63,7 +85,7 @@ export function translateConfig(text = "") {
     }
     const key = line.slice(0, eq).trim().toLowerCase();
     const rawValue = line.slice(eq + 1).trim();
-    const target = section === "sound" || section === "sblaster" ? sound : emulator;
+    const target = native.get(section) ?? (soundSections.has(section) ? sound : emulator);
     if (section === "emulator" || section === "sound") {
       target.set(key, rawValue);
       continue;
@@ -71,12 +93,46 @@ export function translateConfig(text = "") {
 
     const id = section + "." + key;
     let value = rawValue.toLowerCase();
+    if (section === "config") {
+      // DOSBox-X emits empty placeholders for unused CONFIG.SYS entries.
+      if (!value) continue;
+      const variable = /^set\s+([a-z_][a-z0-9_]*)$/.exec(key);
+      if (variable) {
+        environment.set(variable[1].toUpperCase(), rawValue);
+        continue;
+      }
+    }
+    if (section === "mixer" && mixerChannel.test(key) && /^\d+$/.test(value) && +value <= 200) {
+      mixer.set(key, value);
+      continue;
+    }
     switch (id) {
-      case "cpu.cycles":
-        value = value.replace(/^fixed\s+(?=\d)/, "");
-        if (/^\d+$/.test(value) && +value >= 100 && +value <= 2_000_000 ||
-            value === "auto" || value === "max") {
+      case "config.dos": {
+        const flags = value.split(/\s*,\s*/);
+        if (flags.every(f => /^(high|low|umb|noumb)$/.test(f))) {
+          for (const flag of flags) {
+            if (flag.endsWith("umb")) emulator.set("umb", String(flag === "umb"));
+            else emulator.set("dos_high", String(flag === "high"));
+          }
+          continue;
+        }
+        break;
+      }
+      case "cpu.cycles": {
+        const speed = /^(?:(fixed|auto)\s+)?(\d+)$/.exec(value);
+        if (value === "auto" || value === "max") {
           emulator.set("cycles", value);
+          continue;
+        }
+        if (speed && +speed[2] >= 100 && +speed[2] <= 2_000_000) {
+          emulator.set("cycles", (speed[1] === "auto" ? "auto " : "") + speed[2]);
+          continue;
+        }
+        break;
+      }
+      case "cpu.fpu":
+        if (enabled.test(value)) {
+          emulator.set("fpu", "exact");
           continue;
         }
         break;
@@ -93,6 +149,10 @@ export function translateConfig(text = "") {
       case "cpu.cputype":
         if (value === "auto") value = "486";
         if (value === "ppro_slow") value = "pentium_pro";
+        if (/^(386_prefetch|486old|486(old)?_prefetch)$/.test(value)) {
+          warn("CPU model approximated without the DOSBox-X prefetch or early 486 behavior");
+          value = value.slice(0, 3);
+        }
         break;
       case "cpu.core":
         if (/^(dynamic(_x86|_nodhfpu|_rec)?|simple|full)$/.test(value)) {
@@ -101,13 +161,60 @@ export function translateConfig(text = "") {
         }
         break;
       case "dos.xms":
-        if (/^(true|on|yes|1)$/.test(value)) continue; // Always enabled.
+        if (enabled.test(value)) continue; // Always enabled.
+        break;
+      case "dos.codepage":
+        // The WASM binding applies this separately before DOS boots.
+        if (value === "437" || value === "949") {
+          codePage = Number(value);
+          continue;
+        }
+        break;
+      case "dos.ems":
+        if (value === "emm386" || value === "emsboard") {
+          warn("using built-in EMS without the requested memory manager");
+          value = "true";
+        }
         break;
       case "dos.keyboardlayout":
         if (value === "none") value = "us";
         break;
       case "dos.ver":
         if (!value) continue;
+        if (value === "auto") value = "5.00";
+        break;
+      case "sblaster.sbtype":
+        if (/^sb2\.0(1)?$/.test(value)) {
+          warn("using the core's SB 2.0 model");
+          value = "sb2";
+        }
+        break;
+      case "gus.ultradir":
+        if (value) {
+          sound.set("ultradir", rawValue);
+          continue;
+        }
+        break;
+      case "speaker.tandy":
+        if (bool.test(value)) value = enabled.test(value) ? "on" : "off";
+        break;
+      case "speaker.disney":
+        if (bool.test(value)) {
+          sound.set("lpt_dac", enabled.test(value) ? "disney" : "none");
+          continue;
+        }
+        break;
+      case "speaker.pcspeaker":
+      case "mixer.nosound":
+        if (bool.test(value)) {
+          const on = enabled.test(value);
+          if (key === "nosound") mixer.set("master", on ? "0" : "100");
+          else mixer.set("speaker", on ? "100" : "0");
+          continue;
+        }
+        break;
+      case "midi.mididevice":
+        if (value === "default") value = "auto";
         break;
     }
     if (supported.get(id)?.test(value)) target.set(renamed.get(id) ?? key, value);
@@ -115,10 +222,16 @@ export function translateConfig(text = "") {
   }
 
   const lines = [];
-  for (const [name, settings] of [["emulator", emulator], ["sound", sound]]) {
+  for (const [name, settings] of native) {
     if (settings.size) lines.push(`[${name}]`);
     for (const [key, value] of settings) lines.push(`${key}=${value}`);
   }
-  if (autoexec.length) lines.push("[autoexec]", ...autoexec);
-  return { config: lines.length ? lines.join("\n") + "\n" : "", warnings };
+  if (environment.size || autoexec.length) {
+    lines.push("[autoexec]");
+    for (const [name, value] of environment) lines.push("SET " + name + "=" + value);
+    lines.push(...autoexec);
+  }
+  const result = { config: lines.length ? lines.join("\n") + "\n" : "", warnings };
+  if (codePage !== undefined) result.codePage = codePage;
+  return result;
 }

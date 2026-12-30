@@ -25,3 +25,14 @@ assert set(map(ord, letters)) <= set(font.getBestCmap())
 font.flavor = "woff2"
 font.save("public/fonts/dosbox-ui-ko.woff2")
 print(len(letters), "Korean UI characters")
+
+# Arbitrary account names and text input also need all modern syllables on
+# browsers without a Korean system font. Leave those glyphs out of the UI font.
+full = TTFont(sys.argv[1])
+extra = subset.Subsetter(options=options)
+extra.populate(unicodes=[*range(0x1100, 0x1200), *range(0x3130, 0x3190), *range(0xAC00, 0xD7A4)])
+extra.subset(full)
+full = instantiateVariableFont(full, {"wght": 400}, inplace=True)
+assert set(range(0xAC00, 0xD7A4)) <= set(full.getBestCmap())
+full.flavor = "woff2"
+full.save("public/fonts/dosbox-hangul.woff2")

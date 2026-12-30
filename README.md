@@ -1,4 +1,4 @@
-# DosBox web service
+# DOSBOX-R web service
 
 This React Router application runs [DOSBox-R](https://github.com/gcjjyy/dosbox-r)
 in a dedicated browser worker. Set
@@ -8,7 +8,7 @@ The default DOS shell runs `C:\AUTOEXEC.BAT` when present.
 
 ## Run
 
-Use Linux and Node.js 20 or later. Start with a dedicated directory containing
+Use Linux and Node.js 22.13 or later. Start with a dedicated directory containing
 only material that can be visible to every visitor. Public reads include all
 non-hidden regular files in this tree. Keep credentials, the web project and
 backups outside the directory. Symlinks are excluded.
@@ -25,6 +25,34 @@ Keep HTTPS enabled in production for secure cookies and AudioWorklet.
 Reverse proxies must forward the Range header and keep 206, 412 and 416
 responses intact. Set `DOSBOX_PUBLIC_ORIGIN` behind a proxy that changes Host.
 
+## Personal accounts
+
+Use the toolbar’s **계정 및 동기화** dialog to register or sign in. The
+personal cookie is independent of the administrator cookie. The service
+keeps one private compressed C drive overlay per account. Use **계정에 저장**
+or turn on **계정에 자동 저장**. A second device restores the latest committed
+overlay on sign-in or reload. Accounts stay signed in for up to 30 days.
+An empty account can import an existing browser save on explicit request.
+Signing out leaves the browser save in place.
+
+The private data directory defaults to `~/.local/share/dosbox/accounts`.
+To choose another location set `DOSBOX_ACCOUNT_DIR` to an absolute path outside
+the project and the DOS root. The service account must own the directory
+with mode 0700. Use SQLite-aware backups. The database contains password
+verifiers, session digests and private saves. Serve over HTTPS, configure
+`DOSBOX_PUBLIC_ORIGIN` to the exact public origin and have the reverse proxy
+replace the incoming `X-Real-IP` with the remote address. Set
+`DOSBOX_TRUST_REAL_IP=1` only when direct access is blocked and the proxy
+overwrites this header. Without this setting the IP rate limits are shared.
+
+The service accepts up to 16 MiB compressed per account, 10,000 entries and
+256 MiB declared expanded size. The global payload quota is 1 GiB by default.
+Set `DOSBOX_ACCOUNT_QUOTA_BYTES` to change it. A stale ETag rejects a concurrent
+save. Back up the current changes in the account dialog before reloading to
+retrieve the other device’s copy. There is no automatic merge. A reset deletes
+the saved overlay for all devices. Account deletion requires the password
+and revokes all of its sessions. Guest browser data remains separate.
+
 ## Storage and refresh
 
 * The shared directory is the base layer. New files and edits appear on the
@@ -38,8 +66,7 @@ responses intact. Set `DOSBOX_PUBLIC_ORIGIN` behind a proxy that changes Host.
   restore. Deleting browser state explicitly resets the private layer.
 * Older localStorage save ZIPs load automatically. A successful IndexedDB
   save replaces the old record. Keep copies of important data. Saves belong
-  to a browser profile and origin. They do not follow an administrator login
-  or sync between devices. Use a single tab for edits.
+  to a browser profile and origin. They stay local until you explicitly import them into a personal account.
 * An authenticated administrator can import software, remove folders and
   publish the entire current overlay to the shared directory. Review the
   confirmation and maintain backups. Publication can overwrite newer files.
@@ -49,6 +76,24 @@ responses intact. Set `DOSBOX_PUBLIC_ORIGIN` behind a proxy that changes Host.
   on available browser memory and quota. The restore budget is 256 MiB.
   Admin uploads additionally limit individual files to 64 MiB and the
   number of entries to 2,000.
+
+## Local disks, Korean DOS and controls
+
+* Choose **디스크 이미지 관리** to insert IMG or IMZ floppies in A or B and
+  mount an ISO as read-only D. Download any changed floppy as IMG before
+  ejecting or reloading. Images stay local. Files copied onto C may be saved.
+* DOS starts with CP949. Set **설정 → DOS 문자셋** to CP437 for Western line art.
+  Use **DOS 문자 입력** to send text composed by a Korean input method.
+  Enter runs the command. Programs that draw their own graphics or read raw
+  key scans may need their own language support. The interface font is
+  independent of the emulated VGA font.
+* Use **설정 → 실행 속도 및 키 매핑** for pause, acceleration and plain keyboard
+  bindings from DOSBox-X .map files. This mapping lasts until reload.
+  Standard gamepads are polled when the DOS canvas has focus.
+* When the canvas has focus, hold F11 or F12 and press P to capture a PNG,
+  C for settings, O or D for media, F for full screen, Delete to send
+  Ctrl+Alt+Delete, or =, - and Left to raise, lower or reset CPU cycles.
+  The browser or OS may reserve some keys.
 
 ## Engine and tests
 
@@ -91,5 +136,5 @@ or confirming administrator publication.
 ```sh
 npm install --no-save --no-package-lock playwright-core@1.60.0
 npx playwright-core install chromium
-node --test scripts/smoke-dosbox-r.cjs
+node --test --test-concurrency=1 scripts/smoke-dosbox-r.cjs scripts/smoke-accounts.cjs
 ```

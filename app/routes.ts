@@ -2,6 +2,8 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 
 export default [
   index("routes/_index.tsx"),
+  route("api/account", "routes/api.account.ts"),
+  route("api/account/save", "routes/api.account.save.ts"),
   route("api/dos/fs", "routes/api.dos.fs.ts"),
   route("dosbox.conf", "routes/dosbox.conf.tsx"),
   route("api/login", "routes/api.login.tsx"),

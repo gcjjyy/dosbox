@@ -1027,10 +1027,65 @@ html { color-scheme: dark; }
 .media-controls button:disabled { opacity: .5; cursor: progress; }
 .media-controls .media-insert { background: var(--color-navy-accent); color: #050912; font-weight: 600; }
 .media-error { color: #ffaaa7; }
-@media (max-width: 410px) {
+@media (max-width: 470px) {
   .media-row { gap: 8px; }
   .media-row > svg { display: none; }
   .media-controls button { padding: 0 7px; }
-  .toolbar:has(.toolbar__right > :nth-child(10)) .toolbar__brand { display: none; }
-  .toolbar:has(.toolbar__right > :nth-child(10)) .toolbar__right { width: 100%; justify-content: space-around; }
+  .toolbar:has(.toolbar__right > :nth-child(11)) .toolbar__brand { display: none; }
+  .toolbar:has(.toolbar__right > :nth-child(11)) .toolbar__right { width: 100%; justify-content: space-around; }
 }
+.account-dialog label, .account-dialog details { display: block; font-size: 13px; margin-top: 16px; }
+.account-dialog summary { color: var(--color-navy-muted); cursor: pointer; }
+.account-dialog input {
+  display: block;
+  background: #060c19;
+  color: var(--color-navy-text);
+  border: 1px solid var(--color-navy-line);
+  border-radius: 6px;
+  font-size: 16px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  width: 100%;
+}
+.account-dialog input::placeholder { font-size: 12px; }
+.account-dialog fieldset > .media-controls, .account-dialog details .media-controls {
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.account-dialog .media-insert { min-width: 88px; justify-content: center; }
+.account-dialog details button { color: #ffaaa7; }
+.account-dialog form > .media-controls { margin-top: 14px; }
+@media (max-width: 350px) {
+  .toolbar__right { gap: 2px; }
+  .toolbar__icon { width: 22px; }
+  .toolbar__brand-version, .toolbar__brand-cursor { display: none; }
+}
+
+/* Loaded on demand for names and input on systems without Hangul fonts. */
+@font-face {
+  font-family: "DOSBox Input KR";
+  src: url("/fonts/dosbox-hangul.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7A3;
+}
+.account-dialog input, .account-dialog h3, .media-file, .toolbar__tooltip {
+  font-family: "JetBrains Mono", "DOSBox UI KR", ui-monospace, "DOSBox Input KR", monospace;
+}
+.toolbar__brand-name { white-space: nowrap; }
+.toolbar__right { flex: none; }
+@media (max-width: 500px) {
+  .toolbar { padding-inline: 7px; }
+  .toolbar__right { gap: 4px; }
+  .toolbar__brand { display: flex; gap: 2px; align-items: center; }
+  .toolbar__brand-dot, .toolbar__brand-version { display: none; }
+  .toolbar__icon { width: 24px; height: 26px; }
+  .toolbar__logo { display: block; }
+}
+@media (max-width: 365px) {
+  .toolbar__right { gap: 2px; }
+  .toolbar__logo { display: none; }
+  .toolbar__brand-name { font-size: 10px; }
+}
+.opt-extra { margin: 12px 0; font-size: 12px; overflow-wrap: anywhere; }
+.opt-extra summary { color: var(--color-navy-muted); cursor: pointer; padding: 4px 0; }

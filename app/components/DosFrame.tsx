@@ -1,8 +1,7 @@
 // app/components/DosFrame.tsx
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { readOverlay } from "../lib/dos-overlay";
-import { DosEmulator, type CommandInterface } from "../lib/dos-emulator";
-import { readUserState } from "../lib/user-state";
+import { DosEmulator, type DosEmulatorOpts, type CommandInterface } from "../lib/dos-emulator";
 import { containWithin, type Size } from "../lib/viewport-layout";
 import { AUDIO_UNLOCK_TARGET_PROPS } from "../lib/dos-audio-unlock-target";
 
@@ -10,6 +9,9 @@ export type { CommandInterface };
 export type { DosEmulator };
 
 export interface DosFrameProps {
+  shortcuts?: DosEmulatorOpts["shortcuts"];
+  codePage?: 437 | 949;
+  loadSave: (signal: AbortSignal) => Promise<Uint8Array | null>;
   driveUrl: string;
   configUrl: string;
   onDriveChange?: () => void;
@@ -43,7 +45,8 @@ function useNarrowViewport(): boolean {
   return matches;
 }
 
-export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
+export function DosFrame({ shortcuts, codePage, loadSave, driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
+  const bootCodePage = useRef(codePage);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLCanvasElement | null>(null);
   const [bootMessage, setBootMessage] = useState<string | null>(null);
@@ -153,23 +156,23 @@ export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, o
       setBootMessage(null);
       const response = await fetch(configUrl, { signal: ac.signal });
       if (!response.ok) throw new Error(`config fetch failed: ${response.status}`);
-      const config = await response.text();
+      const config = await response.text() + (bootCodePage.current ? "\n[dos]\ncodepage=" + bootCodePage.current + "\n" : "");
       if (cancelled || !ref.current) return;
       // A damaged save must never silently overwrite or erase a user's data.
       let restored = false;
       let overlay;
       try {
-        overlay = readOverlay(await readUserState());
+        overlay = readOverlay(await loadSave(ac.signal));
         restored = true;
       } catch (error) {
         if (cancelled) return;
-        console.warn("[dosframe] could not restore local overlay", error);
+        console.warn("[dosframe] could not restore overlay", error);
         onRestoreError?.();
       }
       if (cancelled || !ref.current) return;
       emulator = new DosEmulator({
         onDriveChange: restored ? onDriveChange : undefined,
-        canvas: ref.current,
+        canvas: ref.current, shortcuts,
         driveUrl,
         config,
         displayWidth: width,
@@ -208,7 +211,7 @@ export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, o
         void emulator.destroy().catch(() => undefined);
       }
     };
-  }, [driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError]);
+  }, [shortcuts, loadSave, driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError]);
 
   return (
     <div ref={stageRef} className={`dos-stage dos-stage--valign-${vAlign}`}>

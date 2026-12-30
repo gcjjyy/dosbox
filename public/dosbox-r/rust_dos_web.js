@@ -149,6 +149,13 @@ export class Machine {
         return ret >>> 0;
     }
     /**
+     * @returns {number}
+     */
+    code_page() {
+        const ret = wasm.machine_code_page(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * The commands that the override `text` runs when the machine starts,
      * as `new` takes them: its `[autoexec]` and its `[launch]`. The page
      * shows them to a player who came by a link on another site.
@@ -897,6 +904,16 @@ export class Machine {
         return v1;
     }
     /**
+     * DOSBox-R selects a per-machine code page. CP437 remains the default.
+     * @param {number} page
+     */
+    set_code_page(page) {
+        const ret = wasm.machine_set_code_page(this.__wbg_ptr, page);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Change the CPU clock with the same pacing and timing updates as the UI.
      * @param {number} cycles
      */
@@ -1262,6 +1279,16 @@ export class Machine {
      */
     take_state_changes() {
         const ret = wasm.machine_take_state_changes(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Decode the active text page. Graphics modes have no text cells.
+     * @returns {string[]}
+     */
+    text_lines() {
+        const ret = wasm.machine_text_lines(this.__wbg_ptr);
         var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;

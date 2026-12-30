@@ -1,4 +1,5 @@
-import { DosboxR, type Overlay, type MediaDrive } from "../vendor/dosbox-r/index.js";
+import { DosboxR, attachControls, parseMapper, type Overlay, type MediaDrive } from "../vendor/dosbox-r/index.js";
+import { createDosHotkeys, type DosHotkeyActions } from "./dos-hotkeys";
 import { engineId } from "../vendor/dosbox-r/version";
 import { writeOverlay } from "./dos-overlay";
 import { audioSession } from "./audio-session";
@@ -79,6 +80,7 @@ export interface DosEmulatorOpts {
   canvas: HTMLCanvasElement;
   driveUrl: string;
   config: string;
+  shortcuts?: Pick<DosHotkeyActions, "settings" | "media" | "cycles">;
   displayWidth?: number | null;
   displayHeight?: number | null;
   overlay?: Overlay;
@@ -112,7 +114,31 @@ export class DosEmulator {
   private frameWidth = 0;
   private frameHeight = 0;
   private exiting = false;
-  private readonly releaseInput = () => this.vm?.releaseInput();
+  private remapping = false;
+  private detachControls?: () => void;
+  private readonly hotkeys = createDosHotkeys({
+    tap: code => { this.vm?.key(code, true); this.vm?.key(code, false); },
+    ctrlAltDel: () => {
+      const keys = ["ControlLeft", "AltLeft", "Delete"];
+      for (const key of keys) this.vm?.key(key, true);
+      for (const key of keys.reverse()) this.vm?.key(key, false);
+    },
+    cycles: step => this.opts.shortcuts?.cycles(step),
+    settings: () => this.opts.shortcuts?.settings(),
+    media: () => this.opts.shortcuts?.media(),
+    fullscreen: () => {
+      const elem = this.canvas.parentElement;
+      const request = document.fullscreenElement ? document.exitFullscreen() : elem?.requestFullscreen?.();
+      void request?.catch(() => this.focusCanvas());
+    },
+    screenshot: () => {
+      void this.downloadScreenshot().catch(e => console.warn("[dosbox-r] capture failed", e));
+    },
+  });
+  private readonly releaseInput = () => {
+    this.hotkeys.reset();
+    this.vm?.releaseInput();
+  };
 
   private leftTouchDown = false;
   private rightTouchActive = false;
@@ -175,6 +201,7 @@ export class DosEmulator {
     for (const warning of warnings) console.warn("[dosbox-r]", warning);
     this.opts.onRuntimeReady?.();
     this.ci = this.createCommandInterface(vm);
+    this.detachControls = attachControls(vm, this.canvas, { keyboard: false });
     this.attachListeners();
     await this.attachAudioIfUnlocked();
     if (this.exiting) return;
@@ -367,6 +394,7 @@ export class DosEmulator {
 
   private attachListeners(): void {
     window.addEventListener("blur", this.releaseInput);
+    this.canvas.addEventListener("blur", this.releaseInput);
     this.canvas.addEventListener("keydown", this.onKeyCapture, true);
     this.canvas.addEventListener("keyup", this.onKeyCapture, true);
     this.canvas.addEventListener("pointerdown", this.onPointerDown);
@@ -382,8 +410,15 @@ export class DosEmulator {
 
   private handleKeyCapture(e: KeyboardEvent): void {
     if (!this.ci || (e.type !== "keydown" && e.type !== "keyup")) return;
+    if (e.isComposing) return;
+    if (this.hotkeys.handle(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     const code = browserCode(e);
     if (!code) return;
+    if (this.remapping && e.code && e.code !== "Unidentified" && !(e.ctrlKey && code === "F4")) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.repeat) return;
@@ -578,13 +613,45 @@ export class DosEmulator {
 
   get commandInterface(): CommandInterface | null { return this.ci; }
 
+  setPlayback(mode: "normal" | "paused" | "fast") {
+    this.vm?.pause(mode === "paused");
+    this.vm?.fastForward(mode === "fast");
+  }
+
+  applyMapper(text: string | null) {
+    if (!this.vm || !this.ci) throw new Error("아직 DOS가 준비되지 않았습니다.");
+    const { keys, warnings } = text === null ? { keys: {}, warnings: [] } : parseMapper(text);
+    const count = Object.keys(keys).length;
+    if (text !== null && count === 0) throw new Error("적용 가능한 키 설정이 없습니다.");
+    this.releaseInput();
+    this.detachControls?.();
+    this.remapping = count > 0;
+    this.detachControls = attachControls(this.vm, this.canvas, { keyboard: this.remapping, keys });
+    return { count, skipped: warnings.length };
+  }
+
+  async downloadScreenshot() {
+    if (!this.vm) return;
+    const bytes = await this.vm.screenshot();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+    link.download = "DOSBOX-R-" + Date.now() + ".png";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }
+
+  setCodePage(page: 437 | 949): void { this.vm?.setCodePage(page); }
+  typeText(text: string): void { this.vm?.typeText(text); }
+
   focusInput(): void {
     if (!this.exiting) this.focusCanvas();
   }
 
   async destroy(): Promise<void> {
     this.exiting = true;
+    this.detachControls?.();
     window.removeEventListener("blur", this.releaseInput);
+    this.canvas.removeEventListener("blur", this.releaseInput);
     this.audioSessionUnsubscribe?.();
     this.audioSessionUnsubscribe = null;
     this.cancelLongPress();

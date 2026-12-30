@@ -99,6 +99,7 @@ afterEach(async () => {
 function start(overrides: Partial<DosEmulatorOpts> = {}) {
   const putImageData = vi.fn();
   const canvas = Object.assign(new EventTarget(), {
+    ownerDocument: Object.assign(new EventTarget(), { defaultView: window, activeElement: null }),
     width: 640, height: 480,
     focus: vi.fn(),
     style: { setProperty: vi.fn() },
@@ -251,6 +252,24 @@ function touch(type: string, target: EventTarget, points: Array<[number, number]
 }
 
 describe("DOSBox-R controls", () => {
+  it("applies local mapper files to physical input and keeps guest text and host shortcuts separate", async () => {
+    const settings = vi.fn();
+    const { worker, emulator, canvas } = await boot({ shortcuts: { settings, cycles: vi.fn(), media: vi.fn() } });
+    expect(emulator.applyMapper('key_b "key 4"')).toEqual({ count: 1, skipped: 0 });
+    canvas.dispatchEvent(keyboard("keydown", "KeyA", "a"));
+    canvas.dispatchEvent(keyboard("keyup", "KeyA", "a"));
+    expect(worker.messages.slice(-2)).toMatchObject([{ code: "KeyB", down: true }, { code: "KeyB", down: false }]);
+    canvas.dispatchEvent(keyboard("keydown", "F12", "F12"));
+    canvas.dispatchEvent(keyboard("keydown", "KeyC", "c"));
+    expect(settings).toHaveBeenCalledOnce();
+    expect(emulator.applyMapper(null).count).toBe(0);
+    emulator.setCodePage(949);
+    emulator.typeText("한글");
+    expect(worker.messages.slice(-2)).toEqual([{ type: "page", value: 949 }, { type: "text", value: "한글" }]);
+    emulator.setPlayback("fast");
+    expect(worker.messages.at(-1)).toEqual({ type: "turbo", enabled: true });
+  });
+
   it("restores focus without input and ignores focus requests after teardown", async () => {
     const { worker, emulator, canvas } = await boot();
     canvas.focus.mockClear();

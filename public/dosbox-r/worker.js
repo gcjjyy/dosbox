@@ -43,6 +43,7 @@ async function boot({ drives: mounts, config, commands, refreshMs, trackChanges 
   ({ memory } = await init());
   const translated = translateConfig(config);
   machine = new Machine(translated.config, [], []);
+  if (translated.codePage) machine.set_code_page(translated.codePage);
   for (const { drive, label, url, overlay, readonly } of mounts) {
     const list = path => request(url, path);
     const read = (path, version, start, length) => request(url, path, { version, start, length });
@@ -120,7 +121,14 @@ self.onmessage = ({ data: m }) => {
         });
         break;
       case "rendered": dirty = false; break;
+      case "gamepad": machine.set_gamepad(m.slot, m.connected, m.axes, m.buttons); break;
       case "key":
+        // Physical key_down normally interrupts auto-typing. Return must
+        // follow the entire composed line even if the CPU is running slowly.
+        if (m.down && (m.code === "Enter" || m.code === "NumpadEnter") && machine.typing()) {
+          machine.type_text("\n");
+          break;
+        }
         if (m.down) machine.key_down(m.code, m.key, m.altGraph);
         else machine.key_up(m.code);
         break;
@@ -131,6 +139,14 @@ self.onmessage = ({ data: m }) => {
       case "pause": machine.set_paused(m.paused); break;
       case "cycles": machine.set_cycles(m.value); break;
       case "refresh": machine.refresh_remote(m.drive); break;
+      case "page": machine.set_code_page(m.value); break;
+      case "turbo": machine.set_fast_forward(m.enabled); break;
+      case "lines": postMessage({ type: "snapshot", id: m.id, state: machine.text_lines() }); break;
+      case "screenshot": {
+        const state = machine.screenshot_png();
+        postMessage({ type: "snapshot", id: m.id, state }, [state.buffer]);
+        break;
+      }
       case "text": machine.type_text(m.value); break;
       case "snapshot": {
         const state = fromUpper(machine.dir_entries(m.drive));

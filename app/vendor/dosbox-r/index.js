@@ -1,3 +1,5 @@
+export { attachControls, parseMapper } from "./controls.js";
+
 const letter = drive => String.fromCharCode(65 + drive);
 function driveNumber(name) {
   if (!/^[C-Y]$/i.test(name)) throw new TypeError("Expected a hard drive letter C through Y");
@@ -81,6 +83,11 @@ export class DosboxR {
     if (!starting) this.#options.onError?.(error);
   }
 
+  gamepad(slot, connected, axes, buttons) {
+    if (slot !== 0 && slot !== 1) throw new RangeError("Expected controller slot 0 or 1");
+    if (!(axes instanceof Float32Array)) throw new TypeError("Expected Float32Array axes");
+    this.#worker?.postMessage({ type: "gamepad", slot, connected, axes, buttons });
+  }
   key(code, down, key = "", altGraph = false) { this.#worker?.postMessage({ type: "key", code, down, key, altGraph }); }
   move(x, y) { this.#worker?.postMessage({ type: "move", x, y }); }
   relative(x, y) { this.#worker?.postMessage({ type: "relative", x, y }); }
@@ -88,6 +95,13 @@ export class DosboxR {
   releaseInput() { this.#worker?.postMessage({ type: "release" }); }
   pause(paused) { this.#worker?.postMessage({ type: "pause", paused }); }
   setCycles(value) { this.#worker?.postMessage({ type: "cycles", value }); }
+  setCodePage(value) {
+    if (value !== 437 && value !== 949) throw new RangeError("Expected CP437 or CP949");
+    this.#worker?.postMessage({ type: "page", value });
+  }
+  textLines() { return this.#request({ type: "lines" }); }
+  screenshot() { return this.#request({ type: "screenshot" }); }
+  fastForward(enabled) { this.#worker?.postMessage({ type: "turbo", enabled }); }
   typeText(value) { this.#worker?.postMessage({ type: "text", value }); }
   refresh(name = "C") { this.#worker?.postMessage({ type: "refresh", drive: driveNumber(name) }); }
 

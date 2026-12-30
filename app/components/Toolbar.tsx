@@ -1,6 +1,9 @@
 import {
   Keyboard,
   Disc3,
+  Languages,
+  CircleUserRound,
+  Cloud,
   Settings,
   Trash2,
   Save,
@@ -15,11 +18,14 @@ import { useId, type ComponentPropsWithoutRef } from "react";
 import { version } from "../../package.json";
 
 export interface ToolbarProps {
+  user: string | null;
+  onAccountClick: () => void;
   isAdmin: boolean;
   saving: boolean;
   vkbVisible: boolean;
   onVkbToggle: () => void;
   onOptionsClick: () => void;
+  onTextClick: () => void;
   onMediaClick: () => void;
   mediaReady: boolean;
   mediaInserted: boolean;
@@ -66,12 +72,13 @@ function ToolbarButton({
 }
 
 export function Toolbar({
+  user, onAccountClick,
   isAdmin,
   saving,
   vkbVisible,
   onVkbToggle,
   onOptionsClick,
-  onMediaClick,
+  onTextClick, onMediaClick,
   mediaReady,
   mediaInserted,
   savingUserState,
@@ -104,6 +111,10 @@ export function Toolbar({
         >
           <Disc3 {...ICON} />
         </ToolbarButton>
+        <ToolbarButton onClick={onTextClick} disabled={!mediaReady}
+          description="한글과 영문을 DOS에 입력" aria-label="DOS 문자 입력" aria-haspopup="dialog">
+          <Languages {...ICON} />
+        </ToolbarButton>
         <ToolbarButton
           onClick={onVkbToggle}
           className={vkbVisible ? "toolbar__icon--active" : undefined}
@@ -121,11 +132,20 @@ export function Toolbar({
           <Settings {...ICON} />
         </ToolbarButton>
         <span className="toolbar__sep" aria-hidden="true" />
+        <ToolbarButton
+          onClick={onAccountClick}
+          description={user ? user + " · 계정 및 동기화" : "로그인 및 기기 간 저장"}
+          aria-label="계정 및 동기화"
+          aria-haspopup="dialog"
+          className={user ? "toolbar__icon--active" : undefined}
+        >
+          {user ? <Cloud {...ICON} /> : <CircleUserRound {...ICON} />}
+        </ToolbarButton>
         {hasUserState && (
           <ToolbarButton
             onClick={onUserDelete}
-            description="이 브라우저의 저장 데이터 삭제"
-            aria-label="저장 상태 삭제"
+            description={user ? "계정 저장 데이터 삭제" : "이 브라우저의 저장 데이터 삭제"}
+            aria-label={user ? "계정 저장 초기화" : "저장 상태 삭제"}
           >
             <Trash2 {...ICON} />
           </ToolbarButton>
@@ -133,8 +153,8 @@ export function Toolbar({
         <ToolbarButton
           onClick={onUserSave}
           disabled={savingUserState}
-          description="현재 변경 사항을 이 브라우저에 저장"
-          aria-label="이 브라우저에 저장"
+          description={user ? user + " 계정에 변경 사항 저장" : "현재 변경 사항을 이 브라우저에 저장"}
+          aria-label={user ? "계정에 저장" : "이 브라우저에 저장"}
           data-loading={savingUserState || undefined}
         >
           {savingUserState ? <LoaderCircle {...ICON} className="toolbar__spinner" /> : <Save {...ICON} />}
@@ -170,7 +190,7 @@ export function Toolbar({
             <ToolbarButton
               onClick={onLogout}
               description="관리자 세션 종료"
-              aria-label="로그아웃"
+              aria-label="관리자 로그아웃"
             >
               <Power {...ICON} />
             </ToolbarButton>

@@ -4,10 +4,20 @@ import { ResolutionPicker, type ResolutionId } from "./ResolutionPicker";
 import { CYCLES_MIN, CYCLES_MAX } from "../lib/cpu-cycles";
 import type { CanvasVAlign } from "../lib/options";
 
+export type Playback = "normal" | "paused" | "fast";
+
 export interface OptionsDialogProps {
+  playback: Playback;
+  onPlayback: (mode: Playback) => void;
+  mapping: string;
+  onMap: (file: File | null) => Promise<void>;
   onClose: () => void;
   resolutionId: ResolutionId;
   onResolutionChange: (id: ResolutionId) => void;
+  onCapture: () => void;
+  account: boolean;
+  codePage: 437 | 949;
+  onCodePage: (value: 437 | 949) => void;
   autoSave: boolean;
   onAutoSaveChange: (value: boolean) => void;
   onRefreshDrive: () => void;
@@ -32,6 +42,8 @@ export function OptionsDialog({
   onClose,
   resolutionId,
   onResolutionChange,
+  onCapture, account, codePage, onCodePage,
+  playback, onPlayback, mapping, onMap,
   autoSave,
   onAutoSaveChange,
   onRefreshDrive,
@@ -117,7 +129,7 @@ export function OptionsDialog({
         </div>
 
         <div className="opt-row">
-          <span className="opt-label">이 브라우저에 자동 저장</span>
+          <span className="opt-label">{account ? "계정에 자동 저장" : "이 브라우저에 자동 저장"}</span>
           <div className="opt-seg" role="group" aria-label="자동 저장">
             {[false, true].map(value => (
               <button
@@ -131,6 +143,18 @@ export function OptionsDialog({
           </div>
         </div>
 
+        <div className="opt-row">
+          <span className="opt-label">DOS 문자셋</span>
+          <div className="opt-seg" role="group" aria-label="DOS 문자셋">
+            {([949, 437] as const).map(page => (
+              <button type="button" key={page}
+                className={codePage === page ? "opt-seg-btn opt-seg-btn--active" : "opt-seg-btn"}
+                aria-pressed={codePage === page} onClick={() => onCodePage(page)}>
+                {page === 949 ? "한글 949" : "영문 437"}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="opt-row">
           <span className="opt-label">키보드 투명도</span>
           <div className="opt-range-wrap">
@@ -162,8 +186,36 @@ export function OptionsDialog({
             ? "DOS에서 폴더를 다시 열면 서버 변경 사항이 표시됩니다."
             : "서버 변경 사항은 최대 5초 뒤에 폴더를 다시 열면 표시됩니다."}
         </p>
+        <details className="opt-extra">
+          <summary>실행 속도 및 키 매핑</summary>
+          <div className="opt-row">
+            <span className="opt-label">실행</span>
+            <div className="opt-seg" role="group" aria-label="실행">
+              {(["paused", "normal", "fast"] as const).map(mode => (
+                <button type="button" key={mode} aria-pressed={playback === mode}
+                  className={playback === mode ? "opt-seg-btn opt-seg-btn--active" : "opt-seg-btn"}
+                  onClick={() => onPlayback(mode)}>
+                  {{ paused: "일시 정지", normal: "보통", fast: "빠르게" }[mode]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="opt-row">
+            <span className="opt-label">DOSBox-X 키 매핑</span>
+            <input type="file" accept=".map" id="mapper" hidden onChange={e => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void onMap(file);
+            }} />
+            <div className="opt-seg">
+              <button type="button" className="opt-seg-btn" onClick={() => document.getElementById("mapper")?.click()}>.map 열기</button>
+              <button type="button" className="opt-seg-btn" onClick={() => void onMap(null)}>초기화</button>
+            </div>
+          </div>
+          <p className="opt-drive-info" role="status">{mapping || "이 탭에서만 물리 키보드의 단일 키 매핑을 적용합니다."}</p>
+        </details>
         <footer className="opt-engine">
-          <span>DOSBOX-R</span>
+          <button type="button" className="opt-seg-btn" onClick={onCapture}>PNG 캡처</button>
           <a href="/dosbox-r/SOURCE.txt" target="_blank" rel="noreferrer">엔진 정보</a>
           <a href="/dosbox-r/dosbox-r-core-source.tar.gz" download>소스 코드</a>
         </footer>
