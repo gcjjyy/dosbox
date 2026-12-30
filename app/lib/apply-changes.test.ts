@@ -38,6 +38,21 @@ describe("applyChanges", () => {
     expect(await fs.readFile(path.join(TMP, "X.TXT"), "utf8")).toBe("new");
   });
 
+  it("keeps the source of a rename when writing its destination fails", async () => {
+    const { applyChanges } = await importFresh();
+    const bytes = new TextEncoder().encode("save");
+    await fs.writeFile(path.join(TMP, "OLD.SAV"), bytes);
+    // Another process has taken the destination since the guest renamed it.
+    await fs.mkdir(path.join(TMP, "NEW.SAV"));
+    const result = await applyChanges({
+      writes: [{ path: "NEW.SAV", bytes }],
+      deletes: ["OLD.SAV"],
+    });
+    expect(result.applied).toEqual([]);
+    expect(result.failed).toContainEqual({ path: "OLD.SAV", reason: "delete_skipped_after_write_failure" });
+    expect(await fs.readFile(path.join(TMP, "OLD.SAV"), "utf8")).toBe("save");
+  });
+
   it("delete is idempotent (ENOENT counted as applied)", async () => {
     const { applyChanges } = await importFresh();
     const result = await applyChanges({

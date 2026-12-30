@@ -5,7 +5,6 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import yauzl from "yauzl";
 import { DOS_FOLDER_PATTERN, MAX_ARCHIVE_BYTES, type ArchiveImportResult, type DosFolder } from "./archive-upload";
-import { rebuildBundle } from "./bundle";
 import { DOS_ROOT, IMPORT_STAGING_PREFIX } from "./dos-paths";
 import { Conflict, FolderExists, InvalidPayload, NotFound, PayloadTooLarge } from "./errors";
 
@@ -70,7 +69,7 @@ async function extractArchive(filename: string, root: string): Promise<number> {
           if (unixType && unixType !== 0o100000 && unixType !== 0o040000) {
             throw new InvalidPayload("ZIP에 링크 또는 특수 파일이 포함되어 있습니다.");
           }
-          // The public bundle excludes dotfiles. Ignore archive metadata too.
+          // The public drive excludes dotfiles. Ignore archive metadata too.
           if (!parts.some((part) => part.startsWith(".") || part === "__MACOSX")) {
             let relative = "";
             for (const part of parts) {
@@ -175,7 +174,6 @@ async function withArchiveStage<T>(task: (stage: ArchiveStage) => Promise<T>): P
 async function publishFolder(stage: ArchiveStage, dest: string, existing: boolean, source?: string) {
   const backup = path.join(stage.directory, "previous");
   let backedUp = false;
-  let installed = false;
   try {
     if (existing) {
       await fs.rename(dest, backup);
@@ -183,12 +181,9 @@ async function publishFolder(stage: ArchiveStage, dest: string, existing: boolea
     }
     if (source) {
       await fs.rename(source, dest);
-      installed = true;
     }
-    await rebuildBundle({ afterCurrent: true });
   } catch (error) {
     try {
-      if (source && installed) await fs.rename(dest, source);
       if (backedUp) await fs.rename(backup, dest);
     } catch (rollbackError) {
       stage.preserveBackup = true;

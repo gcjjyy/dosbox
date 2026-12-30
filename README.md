@@ -1,87 +1,89 @@
-# Welcome to React Router!
+# DosBox web service
 
-A modern, production-ready template for building full-stack React applications using React Router.
+This React Router application runs [DOSBox-R](https://github.com/gcjjyy/dosbox-r)
+in a dedicated browser worker. Set
+`DOS_ROOT` to the server directory that should appear as C. The browser reads
+one directory at a time and fetches file contents in blocks of up to 128 KiB.
+The default DOS shell runs `C:\AUTOEXEC.BAT` when present.
 
-[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/remix-run/react-router-templates/tree/main/default)
+## Run
 
-## Features
+Use Linux and Node.js 20 or later. Start with a dedicated directory containing
+only material that can be visible to every visitor. Public reads include all
+non-hidden regular files in this tree. Keep credentials, the web project and
+backups outside the directory. Symlinks are excluded.
 
-- 🚀 Server-side rendering
-- ⚡️ Hot Module Replacement (HMR)
-- 📦 Asset bundling and optimization
-- 🔄 Data loading and mutations
-- 🔒 TypeScript by default
-- 🎉 TailwindCSS for styling
-- 📖 [React Router docs](https://reactrouter.com/)
+1. Copy `.env.example` to `.env` if setting up a new installation. Set an
+   absolute `DOS_ROOT`, a strong `DOSBOX_ADMIN_PASSWORD` and a random
+   `SESSION_SECRET` of at least 32 characters.
+2. Run `npm ci` followed by `npm run dev` for development.
+3. For production use `npm run build` and `pm2 start ecosystem.config.cjs`.
+   The supplied PM2 configuration reads `.env`. When starting directly, pass
+   the variables in the process environment and run `npm start`.
 
-## Getting Started
+Keep HTTPS enabled in production for secure cookies and AudioWorklet.
+Reverse proxies must forward the Range header and keep 206, 412 and 416
+responses intact. Set `DOSBOX_PUBLIC_ORIGIN` behind a proxy that changes Host.
 
-### Installation
+## Storage and refresh
 
-Install the dependencies:
+* The shared directory is the base layer. New files and edits appear on the
+  next DOS lookup after metadata expires (five seconds by default). Use
+  Ctrl+F4 or **설정 → C 드라이브 → 목록 새로고침** to invalidate metadata,
+  then refresh the listing in the DOS program.
+  Reopen changed files. A local edit can hide a changed server file.
+* The toolbar's browser save button persists changed files, empty folders and
+  deletions in IndexedDB. Enable automatic saving in settings for periodic
+  snapshots of changes. Wait for the write before closing a tab. Reload to
+  restore. Deleting browser state explicitly resets the private layer.
+* Older localStorage save ZIPs load automatically. A successful IndexedDB
+  save replaces the old record. Keep copies of important data. Saves belong
+  to a browser profile and origin. They do not follow an administrator login
+  or sync between devices. Use a single tab for edits.
+* An authenticated administrator can import software, remove folders and
+  publish the entire current overlay to the shared directory. Review the
+  confirmation and maintain backups. Publication can overwrite newer files.
+  Multiple writes are applied individually. Failed writes cancel pending
+  deletions. Successful writes remain in place.
+* The VM copies a whole file on its first modification. Large writes depend
+  on available browser memory and quota. The restore budget is 256 MiB.
+  Admin uploads additionally limit individual files to 64 MiB and the
+  number of entries to 2,000.
 
-```bash
-npm install
-```
+## Engine and tests
 
-### Development
+The application ships the browser SDK in `app/vendor/dosbox-r/` and its
+matching worker, WASM, engine source archive and notices in
+`public/dosbox-r/`. These are sufficient for a standalone web build.
+The engine is a patched Rust-DOS build targeting a subset of DOSBox-X
+behavior. For the supported settings see the DOSBox-R project's
+`docs/config.md`. Full DOSBox-X hardware and Korean DOS compatibility
+remain unverified.
 
-Start the development server with HMR:
+After making changes in a sibling DOSBox-R checkout, run these commands.
 
-```bash
-npm run dev
-```
-
-Your application will be available at `http://localhost:5173`.
-
-## Building for Production
-
-Create a production build:
-
-```bash
+```sh
+(cd ../dosbox-r && ./build.sh)
+npm run sync:engine
+npm run typecheck
+npm test
 npm run build
 ```
 
-## Deployment
+Use `npm run sync:engine -- /path/to/dist` for another checkout. Distribute
+the matching source archive and notices with the WASM. The combined WASM
+is distributed under GPL-3.0-or-later as detailed in
+[`SOURCE.txt`](public/dosbox-r/SOURCE.txt). The audio worklet,
+touch, keyboard, settings, authentication and management APIs belong to
+this service. No DOS applications are bundled with it.
 
-### Docker Deployment
+To run a production browser smoke test after building, use Node 22 and
+Chromium. The test creates an isolated server root and a temporary browser
+profile. It covers legacy saves, IndexedDB, automatic saving and cancelling
+or confirming administrator publication.
 
-To build and run using Docker:
-
-```bash
-docker build -t my-app .
-
-# Run the container
-docker run -p 3000:3000 my-app
+```sh
+npm install --no-save --no-package-lock playwright-core@1.60.0
+npx playwright-core install chromium
+node --test scripts/smoke-dosbox-r.cjs
 ```
-
-The containerized application can be deployed to any platform that supports Docker, including:
-
-- AWS ECS
-- Google Cloud Run
-- Azure Container Apps
-- Digital Ocean App Platform
-- Fly.io
-- Railway
-
-### DIY Deployment
-
-If you're familiar with deploying Node applications, the built-in app server is production-ready.
-
-Make sure to deploy the output of `npm run build`
-
-```
-├── package.json
-├── package-lock.json (or pnpm-lock.yaml, or bun.lockb)
-├── build/
-│   ├── client/    # Static assets
-│   └── server/    # Server-side code
-```
-
-## Styling
-
-This template comes with [Tailwind CSS](https://tailwindcss.com/) already configured for a simple default starting experience. You can use whatever CSS framework you prefer.
-
----
-
-Built with ❤️ using React Router.

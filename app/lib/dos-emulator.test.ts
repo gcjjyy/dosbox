@@ -1,9 +1,31 @@
-import { zipSync } from "fflate";
+import { strToU8 } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioSession } from "./audio-session";
-import type { DosAudioGate } from "./dos-audio-gate";
-import type { CommandInterface, DosEmulator } from "./dos-emulator";
-import type { SingleFlight } from "./single-flight";
+import type { CommandInterface, DosEmulator, DosEmulatorOpts } from "./dos-emulator";
+import { SC } from "./dos-keymap";
+import { readOverlay } from "./dos-overlay";
+
+// Exercise the real SDK, including its drive mapping, message dispatch, and
+// cancellation. Only the worker and browser APIs are replaced.
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  onmessage?: (event: { data: unknown }) => void;
+  onerror?: (event: { message: string }) => void;
+  postMessage = vi.fn<(message: { type: string; id?: number }) => void>();
+  terminate = vi.fn();
+
+  constructor(readonly url: string, readonly options: WorkerOptions) {
+    FakeWorker.instances.push(this);
+  }
+
+  emit(data: unknown) {
+    this.onmessage?.({ data });
+  }
+
+  get messages() {
+    return this.postMessage.mock.calls.map(([data]) => data);
+  }
+}
 
 class FakeAudioContext extends EventTarget {
   state: AudioContextState = "suspended";
@@ -29,777 +51,405 @@ class FakeAudioContext extends EventTarget {
 
 class FakeAudioWorkletNode extends EventTarget {
   static instances: FakeAudioWorkletNode[] = [];
-
   port = { postMessage: vi.fn() };
   connect = vi.fn();
   disconnect = vi.fn();
 
-  constructor(..._args: unknown[]) {
+  constructor(readonly context: AudioContext) {
     super();
     FakeAudioWorkletNode.instances.push(this);
   }
 }
 
-let audioSession: AudioSession;
-let DosAudioGateClass: typeof import("./dos-audio-gate").DosAudioGate;
-let DosEmulatorClass: typeof import("./dos-emulator").DosEmulator;
-let SingleFlightClass: typeof import("./single-flight").SingleFlight;
-
-type EmulatorInternals = {
-  audioChannels: number;
-  audioCtx: AudioContext | null;
-  audioGate: DosAudioGate;
-  audioNode: AudioWorkletNode | null;
-  audioSetupFlight: SingleFlight<boolean>;
-  audioSourceRate: number;
-  audioUnlockFlight: SingleFlight<boolean>;
-  exiting: boolean;
-  focusCanvas: () => void;
-  opts: {
-    onAudioError?: (message: string) => void;
-    onAudioState?: (ready: boolean) => void;
-  };
-  resampleRatio: number;
-  resumeLegacyAudioOutput: () => void;
-  isAudioRunning: () => boolean;
-  setupAudio: (sourceRate: number) => Promise<boolean>;
-  unlockAudio: () => Promise<boolean>;
-};
-
-type BootInternals = {
-  audioGate: { attachIfUnlocked: () => Promise<boolean> };
-  attachListeners: () => void;
-  boot: () => Promise<void>;
-  canvas: HTMLCanvasElement;
-  createCommandInterface: () => CommandInterface;
-  exiting: boolean;
-  focusCanvas: () => void;
-  module: unknown;
-  mountDrive: () => Promise<void>;
-  opts: {
-    bundle: Uint8Array;
-    canvas: HTMLCanvasElement;
-    config: string;
-    onError?: (error: unknown) => void;
-    onAudioError?: (message: string) => void;
-    onAudioState?: (ready: boolean) => void;
-    onReady?: (ci: CommandInterface) => void;
-  };
-};
-
-function makeEmulator(
-  onAudioState?: (ready: boolean) => void,
-  onAudioError?: (message: string) => void,
-): EmulatorInternals {
-  const emulator = Object.create(DosEmulatorClass.prototype) as EmulatorInternals;
-  Object.assign(emulator, {
-    audioChannels: 1,
-    audioCtx: null,
-    audioNode: null,
-    audioSetupFlight: new SingleFlightClass<boolean>(),
-    audioSourceRate: 44100,
-    audioUnlockFlight: new SingleFlightClass<boolean>(),
-    exiting: false,
-    focusCanvas: vi.fn(),
-    opts: { onAudioError, onAudioState },
-    resampleRatio: 1,
-    resumeLegacyAudioOutput: vi.fn(),
-  });
-  emulator.audioGate = new DosAudioGateClass(
-    audioSession,
-    () => emulator.setupAudio(emulator.audioSourceRate),
-    () => emulator.resumeLegacyAudioOutput(),
-  );
-  return emulator;
-}
-
-function makeBootEmulator(overrides: Partial<BootInternals>): BootInternals {
-  return Object.assign(
-    Object.create(DosEmulatorClass.prototype),
-    {
-      audioGate: { attachIfUnlocked: async () => false },
-      attachListeners: vi.fn(),
-      canvas: {} as HTMLCanvasElement,
-      createCommandInterface: () => ({} as CommandInterface),
-      exiting: false,
-      focusCanvas: vi.fn(),
-      module: null,
-      mountDrive: vi.fn(async () => undefined),
-      opts: {
-        bundle: new Uint8Array(),
-        canvas: {} as HTMLCanvasElement,
-        config: "",
-      },
-    },
-    overrides,
-  ) as BootInternals;
-}
-
-function makeCanvas(): HTMLCanvasElement {
-  return {
-    addEventListener: vi.fn(),
-    focus: vi.fn(),
-    getBoundingClientRect: () => ({
-      bottom: 480,
-      height: 480,
-      left: 0,
-      right: 640,
-      top: 0,
-      width: 640,
-      x: 0,
-      y: 0,
-      toJSON: () => undefined,
-    }),
-    height: 480,
-    removeEventListener: vi.fn(),
-    style: {
-      imageRendering: "auto",
-      setProperty: vi.fn(),
-    },
-    width: 640,
-  } as unknown as HTMLCanvasElement;
-}
-
-function makeModule() {
-  return {
-    FS: {
-      isDir: vi.fn(),
-      isFile: vi.fn(),
-      mkdir: vi.fn(),
-      mkdirTree: vi.fn(),
-      readFile: vi.fn(),
-      readdir: vi.fn(() => [".", ".."]),
-      stat: vi.fn(),
-      writeFile: vi.fn(),
-    },
-    HEAPF32: new Float32Array(),
-    callMain: vi.fn(),
-    ccall: vi.fn(),
-  };
-}
-
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
+  const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
 }
 
-function makeLegacyAudioContext() {
-  const context = {
-    state: "suspended" as AudioContextState,
-    resume: vi.fn(async () => {
-      context.state = "running";
-    }),
-    close: vi.fn(async () => {
-      context.state = "closed";
-    }),
-  };
-  return context;
-}
-
-function makeTouchEvent(target: EventTarget) {
-  const cancelable = true;
-  let defaultPrevented = false;
-  const event = {
-    cancelable,
-    changedTouches: [],
-    get defaultPrevented() { return defaultPrevented; },
-    preventDefault: vi.fn(() => {
-      if (cancelable) defaultPrevented = true;
-    }),
-    target,
-    touches: [{ clientX: 120, clientY: 80 }],
-  };
-  return event as unknown as TouchEvent & { defaultPrevented: boolean };
-}
+let audioSession: AudioSession;
+let DosEmulatorClass: typeof import("./dos-emulator").DosEmulator;
+let context: FakeAudioContext;
+const emulators: DosEmulator[] = [];
 
 beforeEach(async () => {
   vi.resetModules();
   ({ audioSession } = await import("./audio-session"));
-  ({ DosAudioGate: DosAudioGateClass } = await import("./dos-audio-gate"));
   ({ DosEmulator: DosEmulatorClass } = await import("./dos-emulator"));
-  ({ SingleFlight: SingleFlightClass } = await import("./single-flight"));
+  context = new FakeAudioContext();
+  vi.stubGlobal("AudioContext", class { constructor() { return context; } });
+  vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
+  vi.stubGlobal("Worker", FakeWorker);
+  vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal("document", { baseURI: "https://dosbox.example/" });
+  vi.stubGlobal("ImageData", class {
+    constructor(readonly data: Uint8ClampedArray, readonly width: number, readonly height: number) {}
+  });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const emu of emulators.splice(0)) await emu.destroy();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  FakeWorker.instances = [];
   FakeAudioWorkletNode.instances = [];
 });
 
-describe("DosEmulator input focus", () => {
-  it("focuses its canvas without sending emulator input", () => {
-    const canvas = makeCanvas();
-    const ci = {
-      sendKeyEvent: vi.fn(),
-      sendMouseButton: vi.fn(),
-      sendMouseMotion: vi.fn(),
-      sendMouseRelativeMotion: vi.fn(),
-      sendMouseSync: vi.fn(),
-      simulateKeyPress: vi.fn(),
-    };
-    const emulator = Object.assign(Object.create(DosEmulatorClass.prototype), {
-      canvas,
-      ci,
-    }) as { focusInput: () => void };
+function start(overrides: Partial<DosEmulatorOpts> = {}) {
+  const putImageData = vi.fn();
+  const canvas = Object.assign(new EventTarget(), {
+    width: 640, height: 480,
+    focus: vi.fn(),
+    style: { setProperty: vi.fn() },
+    getContext: () => ({ putImageData }),
+    getBoundingClientRect: () => ({
+      top: 0, left: 0, bottom: 480, right: 640, width: 640, height: 480,
+    }),
+  });
+  const ready = deferred<CommandInterface>();
+  const callbacks = {
+    onReady: vi.fn(ready.resolve),
+    onRuntimeReady: vi.fn(),
+    onFirstFrame: vi.fn(),
+    onFrameSize: vi.fn(),
+    onError: vi.fn(),
+    onAudioState: vi.fn(),
+    onAudioError: vi.fn(),
+  };
+  const emulator = new DosEmulatorClass({
+    canvas: canvas as unknown as HTMLCanvasElement,
+    config: "[emulator]\ncycles=10000",
+    driveUrl: "/api/dos/fs",
+    ...callbacks,
+    ...overrides,
+  });
+  emulators.push(emulator);
+  const worker = FakeWorker.instances.at(-1)!;
+  return { ...callbacks, worker, canvas, putImageData, emulator, ready: ready.promise };
+}
 
-    emulator.focusInput();
+async function boot(overrides: Partial<DosEmulatorOpts> = {}) {
+  const vm = start(overrides);
+  vm.worker.emit({ type: "ready", warnings: [] });
+  return { ...vm, ci: await vm.ready };
+}
 
-    expect(canvas.focus).toHaveBeenCalledWith({ preventScroll: true });
-    expect(ci.simulateKeyPress).not.toHaveBeenCalled();
-    expect(ci.sendKeyEvent).not.toHaveBeenCalled();
-    expect(ci.sendMouseMotion).not.toHaveBeenCalled();
-    expect(ci.sendMouseRelativeMotion).not.toHaveBeenCalled();
-    expect(ci.sendMouseButton).not.toHaveBeenCalled();
-    expect(ci.sendMouseSync).not.toHaveBeenCalled();
+describe("DOSBox-R lifecycle", () => {
+  it("boots the remote C: drive with its overlay and waits for worker startup", async () => {
+    const overlay = { files: [{ path: "A.SAV", bytes: strToU8("hi") }], deleted: [], directories: [] };
+    const vm = start({ overlay });
+    expect(vm.worker.url).toMatch(/^\/dosbox-r\/worker\.js\?v=.+/);
+    expect(vm.worker.options.type).toBe("module");
+    expect(vm.worker.messages).toMatchObject([{
+      type: "boot", config: "[emulator]\ncycles=10000",
+      drives: [{ drive: 2, url: "https://dosbox.example/api/dos/fs", overlay }],
+    }]);
+    expect(vm.emulator.commandInterface).toBeNull();
+    expect(vm.onReady).not.toHaveBeenCalled();
+    vm.worker.emit({ type: "ready", warnings: [] });
+    expect(await vm.ready).toBe(vm.emulator.commandInterface);
+    expect(vm.onRuntimeReady).toHaveBeenCalledTimes(1);
+    expect(vm.canvas.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(context.resume).not.toHaveBeenCalled();
   });
 
-  it("does not focus after exit begins", () => {
-    const canvas = makeCanvas();
-    const emulator = Object.assign(Object.create(DosEmulatorClass.prototype), {
-      canvas,
-      exiting: true,
-    }) as { focusInput: () => void };
+  it("renders and acknowledges each frame, reporting size changes and the first frame only once", async () => {
+    const vm = await boot();
+    const onFrame = vi.fn();
+    vm.ci.events().onFrame(onFrame);
+    for (const width of [2, 2, 3]) {
+      vm.worker.emit({ type: "frame", width, height: 1, pixels: new Uint8ClampedArray(width * 4) });
+    }
+    expect(vm.canvas.width).toBe(3);
+    expect(vm.putImageData).toHaveBeenCalledTimes(3);
+    expect(vm.worker.messages.filter(m => m.type === "rendered")).toHaveLength(3);
+    expect(onFrame).toHaveBeenCalledTimes(3);
+    expect(vm.onFrameSize.mock.calls).toEqual([[2, 1], [3, 1]]);
+    expect(vm.onFirstFrame).toHaveBeenCalledTimes(1);
+  });
 
-    emulator.focusInput();
+  it("persists only worker snapshot changes, including deleted files and empty directories", async () => {
+    const { worker, ci } = await boot();
+    const persist = ci.persist(true);
+    const request = worker.messages.at(-1)!;
+    expect(request).toMatchObject({ type: "snapshot", drive: 2 });
+    const state = {
+      files: [{ path: "GAME/LEVEL.SAV", bytes: strToU8("new") }],
+      directories: ["EMPTY"],
+      deleted: ["OLD.SAV"],
+    };
+    worker.emit({ type: "snapshot", id: request.id, state });
+    const bytes = await persist;
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(readOverlay(bytes as Uint8Array)).toEqual(state);
 
-    expect(canvas.focus).not.toHaveBeenCalled();
+    const empty = ci.persist(true);
+    worker.emit({
+      type: "snapshot", id: worker.messages.at(-1)!.id,
+      state: { files: [], deleted: [], directories: [] },
+    });
+    await expect(empty).resolves.toBeNull();
+  });
+
+  it("stops the worker and rejects pending snapshots on teardown", async () => {
+    const { worker, ci, emulator } = await boot();
+    const onExit = vi.fn();
+    ci.events().onExit(onExit);
+    const save = expect(ci.persist(true)).rejects.toThrow("VM stopped");
+    await emulator.destroy();
+    await save;
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(emulator.commandInterface).toBeNull();
+  });
+
+  it("does not report a failed boot after an intentional shutdown", async () => {
+    const vm = start();
+    await vm.emulator.destroy();
+    vm.worker.emit({ type: "ready", warnings: [] });
+    await Promise.resolve();
+    expect(vm.onReady).not.toHaveBeenCalled();
+    expect(vm.onError).not.toHaveBeenCalled();
+    expect(vm.worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed worker boot once without attaching input", async () => {
+    const vm = start();
+    vm.worker.onerror?.({ message: "boot failed" });
+    await vi.waitFor(() => expect(vm.onError).toHaveBeenCalledWith(new Error("boot failed")));
+    expect(vm.onError).toHaveBeenCalledTimes(1);
+    expect(vm.onReady).not.toHaveBeenCalled();
+    expect(vm.canvas.focus).not.toHaveBeenCalled();
+    expect(vm.worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards runtime errors only while active", async () => {
+    const vm = await boot();
+    vm.worker.emit({ type: "error", message: "runtime failed" });
+    await vm.emulator.destroy();
+    vm.worker.emit({ type: "error", message: "late error" });
+    expect(vm.onError).toHaveBeenCalledTimes(1);
+    expect(vm.onError).toHaveBeenCalledWith(new Error("runtime failed"));
   });
 });
 
-describe("DosEmulator audio output lifecycle", () => {
-  it("serializes concurrent attachment and explicit unlock without a second resume", async () => {
-    let resolveModule!: () => void;
-    const moduleLoaded = new Promise<void>((resolve) => { resolveModule = resolve; });
-    const context = new FakeAudioContext();
-    context.addModule.mockReturnValue(moduleLoaded);
-    vi.stubGlobal("AudioContext", class { constructor() { return context; } });
-    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
+function keyboard(type: "keydown" | "keyup", code: string, key: string, extra = {}) {
+  return Object.assign(new Event(type, { cancelable: true }), {
+    code, key, getModifierState: () => false, ...extra,
+  });
+}
 
+function touch(type: string, target: EventTarget, points: Array<[number, number]>) {
+  const touches = points.map(([clientX, clientY]) => ({ clientX, clientY }));
+  const event = Object.assign(new Event(type, { cancelable: true }), {
+    touches, changedTouches: [{ clientX: 160, clientY: 120 }],
+  });
+  Object.defineProperty(event, "target", { value: target });
+  window.dispatchEvent(event);
+  return event;
+}
+
+describe("DOSBox-R controls", () => {
+  it("restores focus without input and ignores focus requests after teardown", async () => {
+    const { worker, emulator, canvas } = await boot();
+    canvas.focus.mockClear();
+    emulator.focusInput();
+    expect(canvas.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(worker.messages).toHaveLength(1);
+    await emulator.destroy();
+    emulator.focusInput();
+    expect(canvas.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards physical and virtual keys, suppresses repeat and releases input on blur", async () => {
+    const { worker, canvas, emulator } = await boot();
+    const down = keyboard("keydown", "KeyA", "a");
+    canvas.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    canvas.dispatchEvent(keyboard("keydown", "KeyA", "a", { repeat: true }));
+    canvas.dispatchEvent(keyboard("keyup", "KeyA", "a"));
+    emulator.sendKeyTap(SC.ENTER);
+    emulator.sendKeyDown(SC.CTRL);
+    emulator.sendKeyUp(SC.CTRL);
+    window.dispatchEvent(new Event("blur"));
+    expect(worker.messages.slice(1)).toMatchObject([
+      { type: "key", code: "KeyA", key: "a", down: true },
+      { type: "key", code: "KeyA", key: "a", down: false },
+      { type: "key", code: "Enter", down: true },
+      { type: "key", code: "Enter", down: false },
+      { type: "key", code: "ControlLeft", down: true },
+      { type: "key", code: "ControlLeft", down: false },
+      { type: "release" },
+    ]);
+    await emulator.destroy();
+    const late = keyboard("keydown", "KeyA", "a");
+    canvas.dispatchEvent(late);
+    expect(late.defaultPrevented).toBe(false);
+  });
+
+  it("refreshes C: with Ctrl+F4 and updates cycles in the live VM", async () => {
+    const { worker, canvas, emulator } = await boot();
+    canvas.dispatchEvent(keyboard("keydown", "F4", "F4", { ctrlKey: true }));
+    emulator.setCycles(14000);
+    expect(worker.messages.slice(1)).toEqual([
+      { type: "refresh", drive: 2 },
+      { type: "cycles", value: 14000 },
+    ]);
+  });
+
+  it("leaves audio-unlock and dialog touches alone, sending canvas taps as left clicks", async () => {
+    const { worker, canvas } = await boot();
+    vi.useFakeTimers();
+    const overlay = Object.assign(new EventTarget(), {
+      closest: (s: string) => s === "[data-dos-audio-unlock]" ? {} : null,
+    });
+    canvas.focus.mockClear();
+    expect(touch("touchstart", new EventTarget(), [[160, 120]]).defaultPrevented).toBe(false);
+    expect(touch("touchstart", overlay, [[160, 120]]).defaultPrevented).toBe(false);
+    expect(canvas.focus).not.toHaveBeenCalled();
+    expect(worker.messages).toHaveLength(1);
+    expect(touch("touchstart", canvas, [[160, 120]]).defaultPrevented).toBe(true);
+    touch("touchend", canvas, []);
+    vi.advanceTimersByTime(60);
+    expect(canvas.focus).toHaveBeenCalledTimes(1);
+    expect(worker.messages).toContainEqual({ type: "move", x: 0.25, y: 0.25 });
+    expect(worker.messages.slice(-2)).toEqual([
+      { type: "button", button: 0, down: true },
+      { type: "button", button: 0, down: false },
+    ]);
+  });
+
+  it("sends one right-click for a long press and cancels pending clicks on destruction", async () => {
+    const { worker, canvas, emulator } = await boot();
+    vi.useFakeTimers();
+    touch("touchstart", canvas, [[160, 120]]);
+    vi.advanceTimersByTime(610);
+    touch("touchend", canvas, []);
+    expect(worker.messages.filter(m => m.type === "button")).toEqual([
+      { type: "button", button: 2, down: true },
+      { type: "button", button: 2, down: false },
+    ]);
+    touch("touchstart", canvas, [[160, 120]]);
+    await emulator.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("DOSBox-R audio output lifecycle", () => {
+  it("serializes automatic attachment and explicit unlock without a second resume", async () => {
+    const load = deferred<void>();
+    context.addModule.mockReturnValueOnce(load.promise);
     await audioSession.unlock();
-    const emulator = makeEmulator();
-    const attach = emulator.audioGate.attachIfUnlocked();
-    const unlock = emulator.unlockAudio();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(context.addModule).toHaveBeenCalledTimes(1);
+    const vm = start();
+    vm.worker.emit({ type: "ready", warnings: [] });
+    await vi.waitFor(() => expect(context.addModule).toHaveBeenCalledTimes(1));
+    const unlock = vm.emulator.unlockAudio();
+    load.resolve();
+    await vm.ready;
+    await expect(unlock).resolves.toBe(true);
     expect(context.resume).toHaveBeenCalledTimes(1);
-
-    resolveModule();
-    await expect(Promise.all([attach, unlock])).resolves.toEqual([true, true]);
+    expect(context.addModule).toHaveBeenCalledTimes(1);
     expect(FakeAudioWorkletNode.instances).toHaveLength(1);
     expect(FakeAudioWorkletNode.instances[0].connect).toHaveBeenCalledTimes(1);
   });
 
-  it("does not report ready when connecting a new worklet node fails", async () => {
-    const context = new FakeAudioContext();
-    vi.stubGlobal("AudioContext", class { constructor() { return context; } });
-    context.addModule.mockResolvedValueOnce(undefined);
-    const onAudioState = vi.fn();
-    class FailingAudioWorkletNode extends FakeAudioWorkletNode {
+  it("never reports ready when a worklet fails to connect", async () => {
+    class FailingNode extends FakeAudioWorkletNode {
       connect = vi.fn(() => { throw new Error("connect failed"); });
     }
-    vi.stubGlobal("AudioWorkletNode", FailingAudioWorkletNode);
-    const emulator = makeEmulator(onAudioState);
-
-    await expect(emulator.setupAudio(44100)).rejects.toThrow("connect failed");
-    expect(emulator.isAudioRunning()).toBe(false);
-    expect(onAudioState).not.toHaveBeenCalledWith(true);
-    expect(FakeAudioWorkletNode.instances[0].port.postMessage).toHaveBeenCalledWith({ type: "reset" });
-    expect(FakeAudioWorkletNode.instances[0].disconnect).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not report ready after destruction while a previously unlocked output attachment is pending", async () => {
-    let resolveAttachment!: (ready: boolean) => void;
-    const attachment = new Promise<boolean>((resolve) => { resolveAttachment = resolve; });
-    let markAttachmentStarted!: () => void;
-    const attachmentStarted = new Promise<void>((resolve) => { markAttachmentStarted = resolve; });
-    const module = {
-      FS: { writeFile: vi.fn() },
-      callMain: vi.fn(),
-    };
-    let routeEmulatorReady = false;
-    const onReady = vi.fn(() => { routeEmulatorReady = true; });
-    const emulator = makeBootEmulator({
-      audioGate: {
-        attachIfUnlocked: () => {
-          markAttachmentStarted();
-          return attachment;
-        },
-      },
-      opts: {
-        bundle: new Uint8Array(),
-        canvas: {} as HTMLCanvasElement,
-        config: "",
-        onReady,
-      },
-    });
-    vi.stubGlobal("window", {
-      createDosbox: vi.fn(async () => module),
-    });
-
-    const boot = emulator.boot();
-    await attachmentStarted;
-    emulator.exiting = true;
-    resolveAttachment(true);
-    await boot;
-
-    expect(routeEmulatorReady).toBe(false);
-    expect(onReady).not.toHaveBeenCalled();
-  });
-
-  it("reports an automatic attachment failure but still becomes ready for retry", async () => {
-    const module = {
-      FS: { writeFile: vi.fn() },
-      callMain: vi.fn(),
-    };
-    const onAudioError = vi.fn();
-    const onAudioState = vi.fn();
-    const onReady = vi.fn();
-    const emulator = makeBootEmulator({
-      audioGate: {
-        attachIfUnlocked: vi.fn(async () => {
-          throw new Error("worklet module failed");
-        }),
-      },
-      opts: {
-        bundle: new Uint8Array(),
-        canvas: {} as HTMLCanvasElement,
-        config: "",
-        onAudioError,
-        onAudioState,
-        onReady,
-      },
-    });
-    vi.stubGlobal("window", {
-      createDosbox: vi.fn(async () => module),
-    });
-
-    await expect(emulator.boot()).resolves.toBeUndefined();
-
-    expect(module.callMain).toHaveBeenCalledTimes(1);
-    expect(onAudioState).toHaveBeenCalledWith(false);
-    expect(onAudioError).toHaveBeenCalledWith("오디오 출력 준비 실패");
-    expect(onReady).toHaveBeenCalledTimes(1);
-  });
-
-  it("uses the document audio context as the SDL mixer clock before startup", async () => {
-    const sharedContext = new FakeAudioContext();
-    const unexpectedContext = new FakeAudioContext();
-    let contextConstructions = 0;
-    vi.stubGlobal("AudioContext", class {
-      constructor() {
-        contextConstructions += 1;
-        return contextConstructions === 1 ? sharedContext : unexpectedContext;
-      }
-    });
-
-    const module = {
-      ...makeModule(),
-      SDL: {
-        audio: { queueNewAudioData: vi.fn() },
-        audioContext: undefined as AudioContext | undefined,
-        defaults: {},
-        openAudioContext: vi.fn(),
-      },
-    };
-    module.callMain.mockImplementation(() => {
-      module.SDL.audioContext ??= new AudioContext();
-    });
-    vi.stubGlobal("window", {
-      addEventListener: vi.fn(),
-      createDosbox: vi.fn(async () => module),
-      removeEventListener: vi.fn(),
-    });
-
-    const ready = deferred<CommandInterface>();
-    const emulator = new DosEmulatorClass({
-      bundle: zipSync({}),
-      canvas: makeCanvas(),
-      config: "",
-      onReady: ready.resolve,
-    });
-    await ready.promise;
-
-    const sessionContext = audioSession.getContext();
-    expect(module.SDL.audioContext).toBe(sessionContext);
-    expect(sessionContext).toBe(sharedContext);
-    expect(contextConstructions).toBe(1);
-    expect(sharedContext.resume).not.toHaveBeenCalled();
-
-    await emulator.destroy();
-    expect(sharedContext.close).not.toHaveBeenCalled();
-  });
-
-  it("rejects startup if DOSBox clears the shared SDL audio context", async () => {
-    const sharedContext = new FakeAudioContext();
-    vi.stubGlobal("AudioContext", class { constructor() { return sharedContext; } });
-    const module = {
-      ...makeModule(),
-      SDL: {
-        audioContext: undefined as AudioContext | undefined,
-        defaults: {},
-      },
-    };
-    module.callMain.mockImplementation(() => {
-      module.SDL.audioContext = undefined;
-    });
-    vi.stubGlobal("window", { createDosbox: vi.fn(async () => module) });
-    const emulator = makeBootEmulator({});
-
-    await expect(emulator.boot()).rejects.toThrow("DOSBox replaced the shared AudioContext");
-    expect(sharedContext.close).not.toHaveBeenCalled();
-  });
-
-  it("closes a replacement SDL audio context and rejects startup", async () => {
-    const sharedContext = new FakeAudioContext();
-    const replacementContext = makeLegacyAudioContext();
-    vi.stubGlobal("AudioContext", class { constructor() { return sharedContext; } });
-    const module = {
-      ...makeModule(),
-      SDL: {
-        audioContext: undefined as AudioContext | ReturnType<typeof makeLegacyAudioContext> | undefined,
-        defaults: {},
-      },
-    };
-    module.callMain.mockImplementation(() => {
-      module.SDL.audioContext = replacementContext;
-    });
-    vi.stubGlobal("window", { createDosbox: vi.fn(async () => module) });
-    const emulator = makeBootEmulator({});
-
-    await expect(emulator.boot()).rejects.toThrow("DOSBox replaced the shared AudioContext");
-    expect(replacementContext.close).toHaveBeenCalledTimes(1);
-    expect(sharedContext.close).not.toHaveBeenCalled();
-  });
-
-  it("hands a pending explicit unlock to the live replacement emulator", async () => {
-    const resume = deferred<void>();
-    const exit = deferred<void>();
-    const exitStarted = deferred<void>();
-    const context = new FakeAudioContext();
-    context.onResume = () => resume.promise;
-    const legacyResume = vi.fn(async () => undefined);
-    const legacyOpen = vi.fn();
-    const legacyQueue = vi.fn();
-    let moduleNumber = 0;
-    vi.stubGlobal("AudioContext", class { constructor() { return context; } });
-    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
-    vi.stubGlobal("window", {
-      addEventListener: vi.fn(),
-      createDosbox: vi.fn(async () => {
-        const module = makeModule();
-        if (moduleNumber++ === 0) {
-          return {
-            ...module,
-            SDL: {
-              audio: { queueNewAudioData: legacyQueue },
-              audioContext: { state: "suspended", resume: legacyResume },
-              openAudioContext: legacyOpen,
-            },
-          };
-        }
-        return module;
-      }),
-      removeEventListener: vi.fn(),
-    });
-
-    const readyA = deferred<CommandInterface>();
-    const emulatorA = new DosEmulatorClass({
-      bundle: zipSync({}),
-      canvas: makeCanvas(),
-      config: "",
-      onReady: readyA.resolve,
-    });
-    const commandA = await readyA.promise;
-    commandA.exit = async () => {
-      exitStarted.resolve();
-      return exit.promise;
-    };
-
-    const unlock = emulatorA.unlockAudio();
-    await vi.waitFor(() => expect(context.resume).toHaveBeenCalledTimes(1));
-    const destroyA = emulatorA.destroy();
-    await exitStarted.promise;
-
-    const audioStateB = vi.fn();
-    const readyB = deferred<CommandInterface>();
-    const emulatorB = new DosEmulatorClass({
-      bundle: zipSync({}),
-      canvas: makeCanvas(),
-      config: "",
-      onAudioState: audioStateB,
-      onReady: readyB.resolve,
-    });
-    await readyB.promise;
-
-    resume.resolve();
-    await expect(unlock).resolves.toBe(false);
-    await vi.waitFor(() => expect(audioStateB).toHaveBeenCalledWith(true));
-
-    expect(context.resume).toHaveBeenCalledTimes(1);
-    expect(FakeAudioWorkletNode.instances).toHaveLength(1);
-    expect(legacyOpen).not.toHaveBeenCalled();
-    expect(legacyResume).not.toHaveBeenCalled();
-    expect(legacyQueue).not.toHaveBeenCalled();
-
-    exit.resolve();
-    await destroyA;
-    await emulatorB.destroy();
-  });
-
-  it("tears down the current node and reports a processor failure", async () => {
-    const context = new FakeAudioContext();
-    vi.stubGlobal("AudioContext", class { constructor() { return context; } });
-    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
+    vi.stubGlobal("AudioWorkletNode", FailingNode);
     await audioSession.unlock();
-    const onAudioError = vi.fn();
-    const onAudioState = vi.fn();
-    const emulator = makeEmulator(onAudioState, onAudioError);
-
-    await expect(emulator.setupAudio(44100)).resolves.toBe(true);
+    const vm = await boot();
     const node = FakeAudioWorkletNode.instances[0];
-    node.dispatchEvent(new Event("processorerror"));
-
-    expect(emulator.audioNode).toBeNull();
+    expect(vm.emulator.isAudioRunning()).toBe(false);
+    expect(vm.onAudioState).not.toHaveBeenCalledWith(true);
     expect(node.port.postMessage).toHaveBeenCalledWith({ type: "reset" });
     expect(node.disconnect).toHaveBeenCalledTimes(1);
-    expect(onAudioState).toHaveBeenLastCalledWith(false);
-    expect(onAudioError).toHaveBeenCalledWith("오디오 출력 오류");
   });
 
-  it("ignores a processor error delivered after node teardown", async () => {
-    const context = new FakeAudioContext();
-    vi.stubGlobal("AudioContext", class { constructor() { return context; } });
-    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
-    vi.stubGlobal("window", { removeEventListener: vi.fn() });
+  it("suppresses readiness when destroyed during worklet startup", async () => {
+    const load = deferred<void>();
+    context.addModule.mockReturnValueOnce(load.promise);
     await audioSession.unlock();
-    const onAudioError = vi.fn();
-    const onAudioState = vi.fn();
-    const emulator = makeEmulator(onAudioState, onAudioError) as EmulatorInternals & {
-      canvas: HTMLCanvasElement;
-      ci: CommandInterface | null;
-      clickReleaseTimers: Set<ReturnType<typeof setTimeout>>;
-      longPressTimer: ReturnType<typeof setTimeout> | null;
-      module: unknown;
-      onContextMenu: (event: Event) => void;
-      onKeyCapture: (event: Event) => void;
-      onPointerDown: (event: Event) => void;
-      onPointerMove: (event: Event) => void;
-      onPointerUp: (event: Event) => void;
-      onTouchEnd: (event: Event) => void;
-      onTouchMove: (event: Event) => void;
-      onTouchStart: (event: Event) => void;
-      destroy: () => Promise<void>;
-    };
-    Object.assign(emulator, {
-      canvas: makeCanvas(),
-      ci: null,
-      clickReleaseTimers: new Set(),
-      longPressTimer: null,
-      module: null,
-      onContextMenu: vi.fn(),
-      onKeyCapture: vi.fn(),
-      onPointerDown: vi.fn(),
-      onPointerMove: vi.fn(),
-      onPointerUp: vi.fn(),
-      onTouchEnd: vi.fn(),
-      onTouchMove: vi.fn(),
-      onTouchStart: vi.fn(),
-    });
+    const vm = start();
+    vm.worker.emit({ type: "ready", warnings: [] });
+    await vi.waitFor(() => expect(context.addModule).toHaveBeenCalledTimes(1));
+    await vm.emulator.destroy();
+    load.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(vm.onReady).not.toHaveBeenCalled();
+    expect(vm.onAudioState).not.toHaveBeenCalledWith(true);
+    expect(FakeAudioWorkletNode.instances).toHaveLength(0);
+  });
 
-    await emulator.setupAudio(44100);
+  it("reports an automatic attachment failure and allows a successful retry", async () => {
+    context.addModule.mockRejectedValueOnce(new Error("worklet failed"));
+    await audioSession.unlock();
+    const vm = await boot();
+    expect(vm.onAudioState).toHaveBeenCalledWith(false);
+    expect(vm.onAudioError).toHaveBeenCalledWith("오디오 출력 준비 실패");
+    expect(vm.onReady).toHaveBeenCalledTimes(1);
+    await expect(vm.emulator.unlockAudio()).resolves.toBe(true);
+    expect(vm.emulator.isAudioRunning()).toBe(true);
+  });
+
+  it("sends interleaved worker samples to the shared worklet only after unlock", async () => {
+    const { worker, emulator, ci } = await boot();
+    expect(ci.soundFrequency()).toBe(44100);
+    const samples = Float32Array.of(0.5, -0.5, 0.25, -0.25);
+    worker.emit({ type: "audio", samples });
+    expect(FakeAudioWorkletNode.instances).toHaveLength(0);
+    await emulator.unlockAudio();
+    worker.emit({ type: "audio", samples });
     const node = FakeAudioWorkletNode.instances[0];
-    await emulator.destroy();
+    expect(node.context).toBe(audioSession.getContext());
+    expect(node.port.postMessage).toHaveBeenCalledWith({ type: "audio", samples, channels: 2 }, expect.any(Array));
+  });
+
+  it("hands a pending explicit unlock to the replacement emulator", async () => {
+    const resume = deferred<void>();
+    context.onResume = () => resume.promise;
+    const first = await boot();
+    const unlock = first.emulator.unlockAudio();
+    await vi.waitFor(() => expect(context.resume).toHaveBeenCalledTimes(1));
+    await first.emulator.destroy();
+    const second = await boot();
+    resume.resolve();
+    await expect(unlock).resolves.toBe(false);
+    await vi.waitFor(() => expect(second.onAudioState).toHaveBeenCalledWith(true));
+    expect(context.resume).toHaveBeenCalledTimes(1);
+    expect(FakeAudioWorkletNode.instances).toHaveLength(1);
+  });
+
+  it("disposes a failed processor and ignores later errors after teardown", async () => {
+    await audioSession.unlock();
+    const vm = await boot();
+    const node = FakeAudioWorkletNode.instances[0];
     node.dispatchEvent(new Event("processorerror"));
-
-    expect(node.port.postMessage).toHaveBeenCalledTimes(1);
+    expect(vm.emulator.isAudioRunning()).toBe(false);
+    expect(node.port.postMessage).toHaveBeenCalledWith({ type: "reset" });
     expect(node.disconnect).toHaveBeenCalledTimes(1);
-    expect(onAudioState).toHaveBeenCalledTimes(2);
-    expect(onAudioError).not.toHaveBeenCalled();
+    expect(vm.onAudioState).toHaveBeenLastCalledWith(false);
+    expect(vm.onAudioError).toHaveBeenCalledWith("오디오 출력 오류");
+    await vm.emulator.destroy();
+    node.dispatchEvent(new Event("processorerror"));
+    expect(vm.onAudioError).toHaveBeenCalledTimes(1);
   });
 
-  it("disconnects custom output and rebinds recreated runtimes to the shared context", async () => {
-    const sharedContext = new FakeAudioContext();
-    const legacyContexts = [makeLegacyAudioContext(), makeLegacyAudioContext()];
-    const modules = legacyContexts.map((legacyContext) => ({
-      ...makeModule(),
-      SDL: {
-        audio: { queueNewAudioData: vi.fn() },
-        audioContext: legacyContext,
-        openAudioContext: vi.fn(),
-      },
-    }));
-    modules.push({
-      ...makeModule(),
-      SDL: {
-        audio: { queueNewAudioData: vi.fn() },
-        audioContext: sharedContext,
-        openAudioContext: vi.fn(),
-      },
-    });
-    let moduleIndex = 0;
-    vi.stubGlobal("AudioContext", class { constructor() { return sharedContext; } });
-    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
-    vi.stubGlobal("window", {
-      addEventListener: vi.fn(),
-      createDosbox: vi.fn(async () => modules[moduleIndex++]),
-      removeEventListener: vi.fn(),
-    });
-
-    const readyA = deferred<CommandInterface>();
-    const emulatorA = new DosEmulatorClass({
-      bundle: zipSync({}),
-      canvas: makeCanvas(),
-      config: "",
-      onReady: readyA.resolve,
-    });
-    const commandA = await readyA.promise;
-    await expect(emulatorA.unlockAudio()).resolves.toBe(true);
-    const nodeA = FakeAudioWorkletNode.instances[0];
-    const exitA = deferred<void>();
-    const exitAStarted = deferred<void>();
-    commandA.exit = async () => {
-      exitAStarted.resolve();
-      return exitA.promise;
-    };
-
-    const destroyA = emulatorA.destroy();
-    await exitAStarted.promise;
-
-    expect(nodeA.port.postMessage).toHaveBeenCalledWith({ type: "reset" });
-    expect(nodeA.disconnect).toHaveBeenCalledTimes(1);
-
-    const readyB = deferred<CommandInterface>();
-    const emulatorB = new DosEmulatorClass({
-      bundle: zipSync({}),
-      canvas: makeCanvas(),
-      config: "",
-      onReady: readyB.resolve,
-    });
-    await readyB.promise;
-    await vi.waitFor(() => expect(FakeAudioWorkletNode.instances).toHaveLength(2));
-
-    exitA.resolve();
-    await destroyA;
-    expect(legacyContexts[0].close).toHaveBeenCalledTimes(1);
-    expect(modules[0].SDL.audioContext).toBe(sharedContext);
-    expect(legacyContexts[1].close).toHaveBeenCalledTimes(1);
-    expect(modules[1].SDL.audioContext).toBe(sharedContext);
-
-    await emulatorB.destroy();
-
-    expect(legacyContexts[1].close).toHaveBeenCalledTimes(1);
-    expect(modules[1].SDL.audioContext).toBe(sharedContext);
-
-    const readyC = deferred<CommandInterface>();
-    const emulatorC = new DosEmulatorClass({
-      bundle: zipSync({}),
-      canvas: makeCanvas(),
-      config: "",
-      onReady: readyC.resolve,
-    });
-    await readyC.promise;
-    await emulatorC.destroy();
-
-    expect(modules[2].SDL.audioContext).toBe(sharedContext);
-    expect(sharedContext.close).not.toHaveBeenCalled();
-  });
-
-  it("leaves audio-unlock touches cancelable while preserving canvas touch input", () => {
-    const sendMouseMotion = vi.fn();
-    const sendMouseSync = vi.fn();
-    const focusCanvas = vi.fn();
-    const canvas = makeCanvas();
-    const emulator = Object.assign(
-      Object.create(DosEmulatorClass.prototype),
-      {
-        canvas,
-        ci: {
-          sendMouseMotion,
-          sendMouseSync,
-        },
-        focusCanvas,
-        leftTouchDown: false,
-        longPressStart: { x: 0.5, y: 0.5 },
-        longPressTimer: null,
-        rightTouchActive: false,
-        suppressMouseUntil: 0,
-        touchMoved: false,
-        touchStartedOnCanvas: false,
-      },
-    ) as {
-      handleTouchEvent: (event: TouchEvent, kind: "down" | "move" | "up") => void;
-      longPressTimer: ReturnType<typeof setTimeout> | null;
-      touchStartedOnCanvas: boolean;
-    };
-    const unlock = vi.fn();
-    const dialogControl = { closest: vi.fn(() => null) } as unknown as EventTarget;
-    const dialogTouch = makeTouchEvent(dialogControl);
-
-    emulator.handleTouchEvent(dialogTouch, "down");
-
-    expect(dialogTouch.defaultPrevented).toBe(false);
-    expect(focusCanvas).not.toHaveBeenCalled();
-    expect(sendMouseMotion).not.toHaveBeenCalled();
-    expect(sendMouseSync).not.toHaveBeenCalled();
-    expect(emulator.touchStartedOnCanvas).toBe(false);
-
-    const audioOverlay = {
-      closest: vi.fn((selector: string) => (
-        selector === "[data-dos-audio-unlock]" ? {} : null
-      )),
-    } as unknown as EventTarget;
-    const overlayTouch = makeTouchEvent(audioOverlay);
-
-    emulator.handleTouchEvent(overlayTouch, "down");
-    if (!overlayTouch.defaultPrevented) unlock();
-
-    expect(overlayTouch.defaultPrevented).toBe(false);
-    expect(unlock).toHaveBeenCalledTimes(1);
-    expect(focusCanvas).not.toHaveBeenCalled();
-    expect(sendMouseMotion).not.toHaveBeenCalled();
-
-    const canvasTouch = makeTouchEvent(canvas);
-    emulator.handleTouchEvent(canvasTouch, "down");
-
-    expect(canvasTouch.defaultPrevented).toBe(true);
-    expect(focusCanvas).toHaveBeenCalledTimes(1);
-    expect(sendMouseMotion).toHaveBeenCalledTimes(1);
-    expect(sendMouseSync).toHaveBeenCalledTimes(1);
-    if (emulator.longPressTimer) clearTimeout(emulator.longPressTimer);
-  });
-
-  it("forwards aborts only while the emulator is active", async () => {
-    const module = {
-      FS: { writeFile: vi.fn() },
-      callMain: vi.fn(),
-    };
-    const onError = vi.fn();
-    let onAbort: ((reason: unknown) => void) | undefined;
-    const emulator = makeBootEmulator({
-      opts: {
-        bundle: new Uint8Array(),
-        canvas: {} as HTMLCanvasElement,
-        config: "",
-        onError,
-      },
-    });
-    vi.stubGlobal("window", {
-      createDosbox: vi.fn(async (options: { onAbort?: (reason: unknown) => void }) => {
-        onAbort = options.onAbort;
-        return module;
-      }),
-    });
-
-    await emulator.boot();
-    onAbort?.("active abort");
-    emulator.exiting = true;
-    onAbort?.("late abort");
-
-    expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError).toHaveBeenCalledWith("active abort");
+  it("disconnects the old worklet but keeps its shared context across VM restarts", async () => {
+    const first = await boot();
+    await first.emulator.unlockAudio();
+    const node = FakeAudioWorkletNode.instances[0];
+    await first.emulator.destroy();
+    node.dispatchEvent(new Event("processorerror"));
+    expect(first.onAudioError).not.toHaveBeenCalled();
+    expect(node.disconnect).toHaveBeenCalledTimes(1);
+    expect(node.port.postMessage).toHaveBeenCalledWith({ type: "reset" });
+    const second = await boot();
+    expect(second.emulator.isAudioRunning()).toBe(true);
+    expect(FakeAudioWorkletNode.instances[1].context).toBe(node.context);
+    expect(context.resume).toHaveBeenCalledTimes(1);
+    expect(context.close).not.toHaveBeenCalled();
   });
 });

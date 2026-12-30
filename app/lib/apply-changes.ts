@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { resolveSafe, DOS_ROOT } from "./dos-paths";
+import { PathEscapeError, withDirectory, withDosPath } from "./dos-paths";
 
 export interface WriteEntry { path: string; bytes: Uint8Array; }
 export interface ApplyResult {
@@ -9,44 +9,68 @@ export interface ApplyResult {
   failed: { path: string; reason: string }[];
 }
 
+async function writeFile(entry: WriteEntry) {
+  await withDosPath(entry.path, true, async (dest) => {
+    const previous = await fs.lstat(dest).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+    if (previous && !previous.isFile()) throw new PathEscapeError(entry.path);
+    const tmp = path.join(path.dirname(dest), `.dosbox-tmp-${randomUUID()}`);
+    try {
+      await fs.writeFile(tmp, entry.bytes, { flag: "wx" });
+      await fs.rename(tmp, dest);
+    } finally {
+      await fs.rm(tmp, { force: true });
+    }
+  });
+}
+
+async function deletePath(relative: string) {
+  try {
+    await withDosPath(relative, false, async (dest) => {
+      const st = await fs.lstat(dest);
+      if (st.isDirectory()) await fs.rmdir(dest);
+      else if (st.isFile()) await fs.unlink(dest);
+      else throw new PathEscapeError(relative);
+    });
+  } catch (err) {
+    // Replaying the same overlay must not fail if a file is already gone.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+}
+
 export async function applyChanges(
-  input: { writes: WriteEntry[]; deletes: string[] },
+  input: { writes: WriteEntry[]; deletes: string[]; directories?: string[] },
 ): Promise<ApplyResult> {
   const applied: string[] = [];
   const failed: { path: string; reason: string }[] = [];
-
-  for (const w of input.writes) {
+  async function apply(relative: string, task: () => Promise<void>) {
     try {
-      const dest = resolveSafe(w.path);
-      await fs.mkdir(path.dirname(dest), { recursive: true });
-      const tmp = path.join(DOS_ROOT, `.dosbox-tmp-${randomUUID()}`);
-      await fs.writeFile(tmp, w.bytes);
-      await fs.rename(tmp, dest);
-      applied.push(w.path);
+      await task();
+      applied.push(relative);
     } catch (err) {
-      failed.push({
-        path: w.path,
-        reason: err instanceof Error ? (("code" in err && err.code) ? String(err.code) : err.message) : String(err),
-      });
+      failed.push({ path: relative, reason: (err as NodeJS.ErrnoException).code ?? "write_failed" });
     }
   }
 
-  for (const d of input.deletes) {
-    try {
-      const dest = resolveSafe(d);
-      try {
-        await fs.unlink(dest);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-      }
-      applied.push(d);
-    } catch (err) {
-      failed.push({
-        path: d,
-        reason: err instanceof Error ? (("code" in err && err.code) ? String(err.code) : err.message) : String(err),
-      });
-    }
+  for (const dir of input.directories ?? []) {
+    await apply(dir, () => withDirectory(dir, true, async () => {}));
   }
-
+  for (const file of input.writes) {
+    await apply(file.path, () => writeFile(file));
+  }
+  // Renames arrive as unpaired writes and deletes. If a destination
+  // failed, retain every source so the overlay can be retried safely.
+  if (failed.length) {
+    for (const path of input.deletes) {
+      failed.push({ path, reason: "delete_skipped_after_write_failure" });
+    }
+    return { applied, failed };
+  }
+  // Remove children first. Only explicitly deleted, empty folders can disappear.
+  for (const name of [...input.deletes].sort((a, b) => b.length - a.length)) {
+    await apply(name, () => deletePath(name));
+  }
   return { applied, failed };
 }

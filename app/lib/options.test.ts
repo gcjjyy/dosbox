@@ -14,6 +14,7 @@ describe("options", () => {
 
   it("defaults: cycles 10000, valign middle, opacity 1, resolution 640x480", () => {
     expect(DEFAULT_OPTIONS).toEqual({
+      autoSave: false,
       cycles: 10000,
       resolutionId: "640x480",
       canvasVAlign: "middle",
@@ -29,6 +30,7 @@ describe("options", () => {
       keyboardOpacity: 0.5,
     });
     expect(parseOptions(raw)).toEqual({
+      autoSave: false,
       cycles: 12000,
       resolutionId: "800x600",
       canvasVAlign: "top",
@@ -49,6 +51,7 @@ describe("options", () => {
       keyboardOpacity: 5,
     });
     expect(parseOptions(raw)).toEqual({
+      autoSave: false,
       cycles: 100000,
       resolutionId: "640x480",
       canvasVAlign: "middle",
@@ -66,7 +69,7 @@ describe("options", () => {
   });
 
   it("round-trips through serialize/parse", () => {
-    const o = { cycles: 6000, resolutionId: "fullscreen" as const, canvasVAlign: "bottom" as const, keyboardOpacity: 0 };
+    const o = { autoSave: true, cycles: 6000, resolutionId: "fullscreen" as const, canvasVAlign: "bottom" as const, keyboardOpacity: 0 };
     expect(parseOptions(serializeOptions(o))).toEqual(o);
   });
 });

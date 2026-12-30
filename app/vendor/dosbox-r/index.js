@@ -1,0 +1,110 @@
+const letter = drive => String.fromCharCode(65 + drive);
+function driveNumber(name) {
+  if (!/^[C-Y]$/i.test(name)) throw new TypeError("Expected a hard drive letter C through Y");
+  return name.toUpperCase().charCodeAt(0) - 65;
+}
+
+export class DosboxR {
+  #options;
+  #worker;
+  #context;
+  #start;
+  #pending = new Map();
+  #sequence = 0;
+  #mounted = new Set();
+
+  constructor(options) {
+    this.#options = options;
+    this.#context = options.canvas.getContext("2d", { alpha: false });
+    if (!this.#context) throw new Error("Canvas 2D unavailable");
+  }
+
+  async start() {
+    if (this.#worker) throw new Error("VM already started");
+    const o = this.#options;
+    const drives = Object.entries(o.drives).map(([name, source]) => {
+      const drive = driveNumber(name);
+      return { drive, label: source.label ?? "DRIVE_" + letter(drive),
+        url: new URL(source.url, document.baseURI).href, readonly: !!source.readonly,
+        overlay: source.overlay ?? {} };
+    });
+    this.#mounted = new Set(drives.map(d => d.drive));
+    if (this.#mounted.size !== drives.length || !this.#mounted.has(2)) {
+      throw new Error("Expected unique drive letters including C");
+    }
+    const base = import.meta.url;
+    const url = o.workerUrl ?? new URL("./worker.js", base);
+    const worker = this.#worker = new Worker(url, { type: "module", name: "DOSBox-R" });
+    worker.onerror = e => this.#fail(new Error(e.message || "DOSBox-R worker failed"));
+    worker.onmessage = ({ data }) => {
+      if (worker !== this.#worker) return;
+      switch (data.type) {
+        case "ready":
+          this.#start.resolve(data.warnings);
+          this.#start = undefined;
+          break;
+        case "frame": {
+          const { canvas } = o;
+          const { width, height, pixels } = data;
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          this.#context.putImageData(new ImageData(pixels, width, height), 0, 0);
+          worker.postMessage({ type: "rendered" });
+          o.onFrame?.(width, height);
+          break;
+        }
+        case "audio": o.onAudio?.(data.samples); break;
+        case "changed": o.onChange?.(letter(data.drive)); break;
+        case "snapshot":
+          this.#pending.get(data.id)?.resolve(data.state);
+          this.#pending.delete(data.id);
+          break;
+        case "exit": o.onExit?.(); break;
+        case "ioerror": o.onIOError?.(new Error(data.message), data.status); break;
+        case "error": this.#fail(new Error(data.message)); break;
+      }
+    };
+    return new Promise((resolve, reject) => {
+      this.#start = { resolve, reject };
+      try {
+        worker.postMessage({ type: "boot", drives, config: o.config ?? "[emulator]\ncycles=10000\n",
+          commands: o.commands ?? [], refreshMs: o.refreshMs ?? 5000, trackChanges: !!o.onChange });
+      } catch (error) { this.#fail(error); }
+    });
+  }
+
+  #fail(error) {
+    const starting = !!this.#start;
+    this.destroy(error);
+    if (!starting) this.#options.onError?.(error);
+  }
+
+  key(code, down, key = "", altGraph = false) { this.#worker?.postMessage({ type: "key", code, down, key, altGraph }); }
+  move(x, y) { this.#worker?.postMessage({ type: "move", x, y }); }
+  relative(x, y) { this.#worker?.postMessage({ type: "relative", x, y }); }
+  button(button, down) { this.#worker?.postMessage({ type: "button", button, down }); }
+  releaseInput() { this.#worker?.postMessage({ type: "release" }); }
+  pause(paused) { this.#worker?.postMessage({ type: "pause", paused }); }
+  setCycles(value) { this.#worker?.postMessage({ type: "cycles", value }); }
+  typeText(value) { this.#worker?.postMessage({ type: "text", value }); }
+  refresh(name = "C") { this.#worker?.postMessage({ type: "refresh", drive: driveNumber(name) }); }
+
+  async snapshot(name = "C") {
+    const drive = driveNumber(name);
+    if (!this.#mounted.has(drive) || !this.#worker || this.#start) throw new Error("Drive unavailable");
+    return new Promise((resolve, reject) => {
+      const id = ++this.#sequence;
+      this.#pending.set(id, { resolve, reject });
+      this.#worker.postMessage({ type: "snapshot", id, drive });
+    });
+  }
+
+  destroy(error = new Error("VM stopped")) {
+    this.#worker?.terminate();
+    this.#worker = undefined;
+    this.#start?.reject(error);
+    this.#start = undefined;
+    for (const task of this.#pending.values()) task.reject(error);
+    this.#pending.clear();
+  }
+}

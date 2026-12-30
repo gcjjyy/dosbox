@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { strToU8, unzipSync, zipSync } from "fflate";
+import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const origin = "https://dosbox.example";
@@ -14,14 +14,13 @@ beforeEach(async () => {
   await fs.mkdir(dosRoot);
   await fs.writeFile(path.join(dosRoot, "BASE.TXT"), "base");
   vi.stubEnv("DOS_ROOT", dosRoot);
-  vi.stubEnv("DOSBOX_CACHE_DIR", path.join(tempDir, "cache"));
   vi.stubEnv("DOSBOX_PUBLIC_ORIGIN", origin);
   vi.stubEnv("SESSION_SECRET", "import-test-secret-at-least-32-characters");
-  vi.stubEnv("PUBLIC_BASE_URL", "");
   vi.resetModules();
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await fs.rm(tempDir, { recursive: true, force: true });
 });
@@ -48,21 +47,20 @@ async function upload(folder: string, bytes: Uint8Array, authenticated = true, r
 
 const gameZip = () => zipSync({ "RUN.BAT": strToU8("game"), "DATA/GAME.TXT": strToU8("new game") });
 
-describe("admin ZIP import", () => {
-  it("publishes a ZIP as a permanent folder and updates the public bundle", async () => {
-    const { getBundleEtag } = await import("../lib/bundle");
-    const previous = await getBundleEtag();
+async function drive(op: string, path: string) {
+  const { serveDosFile } = await import("../lib/dos-fs.server");
+  return serveDosFile(new Request(`${origin}/api/dos/fs?${new URLSearchParams({ op, path })}`));
+}
 
+describe("admin ZIP import", () => {
+  it("publishes the new game immediately through the drive API", async () => {
     const response = await upload("newgame", gameZip());
 
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ folder: "NEWGAME", files: 2 });
-    expect(await fs.readFile(path.join(dosRoot, "NEWGAME", "DATA", "GAME.TXT"), "utf8")).toBe("new game");
-    expect(await getBundleEtag()).not.toBe(previous);
-    const bundle = unzipSync(await fs.readFile(path.join(tempDir, "cache", "bundle.zip")));
-    expect(bundle["NEWGAME/DATA/GAME.TXT"]).toEqual(strToU8("new game"));
-    expect(bundle["BASE.TXT"]).toEqual(strToU8("base"));
-    expect(Object.keys(bundle).some((entry) => entry.includes(".dosbox-import-"))).toBe(false);
+    expect(await (await drive("read", "NEWGAME/DATA/GAME.TXT")).text()).toBe("new game");
+    expect(await (await drive("read", "BASE.TXT")).text()).toBe("base");
+    expect(await fs.readdir(dosRoot)).toEqual(["BASE.TXT", "NEWGAME"]);
   });
 
   it("removes one outer ZIP folder while preserving its internal subfolders", async () => {
@@ -95,11 +93,13 @@ describe("admin ZIP import", () => {
     expect(await fs.readdir(dosRoot)).toEqual(["BASE.TXT"]);
   });
 
-  it("leaves the folder available for retry when publishing the bundle fails", async () => {
-    await fs.writeFile(path.join(tempDir, "cache"), "not a directory");
+  it("leaves the folder available for retry when publishing fails", async () => {
+    vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("failure publishing staged folder"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const response = await upload("NEWGAME", gameZip());
     expect(response.status).toBe(500);
     expect(await fs.readdir(dosRoot)).toEqual(["BASE.TXT"]);
+    expect((await upload("NEWGAME", gameZip())).status).toBe(201);
   });
 
   it("requires an admin session and the configured origin", async () => {
@@ -115,17 +115,17 @@ describe("admin ZIP import", () => {
     expect(duplicate.status).toBe(409);
     expect(await duplicate.json()).toMatchObject({ error: "folder_exists" });
     expect((await upload("newgame", replacement, true, origin, true)).status).toBe(201);
-    const bundle = unzipSync(await fs.readFile(path.join(tempDir, "cache", "bundle.zip")));
-    expect(bundle["NEWGAME/RUN.BAT"]).toEqual(strToU8("updated"));
-    expect(bundle["NEWGAME/DATA/GAME.TXT"]).toBeUndefined();
-    expect(bundle["NEWGAME/.dosbox-uploaded"]).toBeUndefined();
+    expect(await (await drive("read", "NEWGAME/RUN.BAT")).text()).toBe("updated");
+    expect((await drive("read", "NEWGAME/DATA/GAME.TXT")).status).toBe(404);
+    const { entries } = await (await drive("list", "NEWGAME")).json();
+    expect(entries).toMatchObject([{ name: "RUN.BAT" }]);
   });
 
-  it("keeps the previous folder when rebuilding after an update fails", async () => {
+  it("keeps the previous folder when installing a replacement fails", async () => {
     expect((await upload("NEWGAME", gameZip())).status).toBe(201);
-    const brokenCache = path.join(tempDir, "broken-cache");
-    await fs.writeFile(brokenCache, "not a directory");
-    vi.stubEnv("DOSBOX_CACHE_DIR", brokenCache);
+    const rename = fs.rename;
+    vi.spyOn(fs, "rename").mockImplementationOnce(rename).mockRejectedValueOnce(new Error("install failed"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const replacement = zipSync({ "RUN.BAT": strToU8("updated") });
     expect((await upload("NEWGAME", replacement, true, origin, true)).status).toBe(500);
     expect(await fs.readFile(path.join(dosRoot, "NEWGAME", "RUN.BAT"), "utf8")).toBe("game");
@@ -158,9 +158,8 @@ describe("admin ZIP import", () => {
     expect((await remove(existingFolder, true)).status).toBe(204);
     expect((await remove("NEWGAME", true)).status).toBe(204);
     expect(await fs.readdir(dosRoot)).toEqual([".dosbox-import-staging", "BASE.TXT", "LINK"]);
-    const bundle = unzipSync(await fs.readFile(path.join(tempDir, "cache", "bundle.zip")));
-    expect(bundle["NEWGAME/RUN.BAT"]).toBeUndefined();
-    expect(bundle[`${existingFolder}/TOOL.TXT`]).toBeUndefined();
-    expect(bundle["BASE.TXT"]).toEqual(strToU8("base"));
+    expect((await drive("read", "NEWGAME/RUN.BAT")).status).toBe(404);
+    expect((await drive("read", `${existingFolder}/TOOL.TXT`)).status).toBe(404);
+    expect(await (await drive("read", "BASE.TXT")).text()).toBe("base");
   });
 });

@@ -524,6 +524,8 @@ html { color-scheme: dark; }
 }
 
 .opt-dialog {
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   width: 340px;
   max-width: 100%;
   padding: 6px 18px 14px;
@@ -589,6 +591,22 @@ html { color-scheme: dark; }
   border-bottom: 1px solid color-mix(in srgb, var(--color-navy-line) 55%, transparent);
 }
 .opt-row--last { border-bottom: none; }
+.opt-drive-info,
+.opt-engine {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--color-navy-muted);
+}
+.opt-drive-info { word-break: keep-all; }
+.opt-engine {
+  display: flex;
+  gap: 12px;
+  border-top: 1px solid var(--color-navy-line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.opt-engine span { margin-right: auto; }
+.opt-engine a:hover, .opt-engine a:focus-visible { color: var(--color-navy-text); }
 .opt-label {
   font-size: 12px;
   letter-spacing: 0.02em;

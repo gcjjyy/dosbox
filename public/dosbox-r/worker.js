@@ -1,0 +1,126 @@
+// All VM calls, including the synchronous guest disk interface, stay off
+// the document thread. No shared memory or cross-origin isolation required.
+import init, { Machine } from "./rust_dos_web.js";
+import { toUpper, fromUpper } from "./overlay.js";
+import { translateConfig } from "./config.js";
+
+let machine, memory;
+let clock, lastRefresh, nextSave, dirty = false, changed = true;
+const drives = new Map();
+let firstError;
+
+function request(base, path, range) {
+  const url = new URL(base);
+  url.searchParams.set("op", range ? "read" : "list");
+  url.searchParams.set("path", path);
+  const xhr = new XMLHttpRequest();
+  if (range) url.searchParams.set("version", range.version);
+  xhr.open("GET", url.href, false);
+  if (range) {
+    xhr.responseType = "arraybuffer";
+    xhr.setRequestHeader("Range", "bytes=" + range.start + "-" + (range.start + range.length - 1));
+  }
+  try {
+    xhr.send();
+    if (!range && xhr.status === 200) return xhr.responseText;
+    if (range && xhr.status === 206 && xhr.response?.byteLength === range.length &&
+        xhr.getResponseHeader("Content-Range")?.startsWith(
+          "bytes " + range.start + "-" + (range.start + range.length - 1) + "/")) {
+      return new Uint8Array(xhr.response);
+    }
+    throw new Error("Unexpected drive response " + xhr.status);
+  } catch (error) {
+    const message = path + ": " + error.message;
+    firstError ??= message;
+    postMessage({ type: "ioerror", message, status: xhr.status });
+    throw error;
+  }
+}
+
+async function boot({ drives: mounts, config, commands, refreshMs, trackChanges }) {
+  ({ memory } = await init());
+  const translated = translateConfig(config);
+  machine = new Machine(translated.config, [], []);
+  for (const { drive, label, url, overlay, readonly } of mounts) {
+    const list = path => request(url, path);
+    const read = (path, version, start, length) => request(url, path, { version, start, length });
+    machine.mount_remote(drive, label, list, read, String(drive), toUpper(overlay), readonly);
+    drives.set(drive, true);
+  }
+  const warning = machine.boot([], commands, false);
+  if (firstError) throw new Error(firstError);
+  postMessage({ type: "ready", warnings: [...translated.warnings, ...machine.warnings(), ...(warning ? [warning] : [])] });
+  lastRefresh = performance.now();
+  nextSave = lastRefresh + 1000;
+  const tick = () => {
+    const start = performance.now();
+    try {
+      if (refreshMs && start - lastRefresh >= refreshMs) {
+        for (const drive of drives.keys()) machine.refresh_remote(drive);
+        lastRefresh = start;
+      }
+      changed = machine.run_frame(0) || changed;
+      const audio = machine.take_sound();
+      if (audio.length) {
+        const n = audio.length / 2;
+        const samples = new Float32Array(audio.length);
+        for (let i = 0; i < n; i++) {
+          samples[i * 2] = audio[i];
+          samples[i * 2 + 1] = audio[n + i];
+        }
+        postMessage({ type: "audio", samples }, [samples.buffer]);
+      }
+      if (changed && !dirty) {
+        const width = machine.screen_width(), height = machine.screen_height();
+        const ptr = machine.screen_pixels();
+        const pixels = new Uint8ClampedArray(memory.buffer, ptr, width * height * 4).slice();
+        postMessage({ type: "frame", pixels, width, height }, [pixels.buffer]);
+        changed = false;
+        dirty = true;
+      }
+      if (trackChanges && start >= nextSave) {
+        const updated = new Set(machine.take_dir_changes().map(([scope]) => Number(scope)));
+        for (const drive of updated) postMessage({ type: "changed", drive });
+        nextSave = start + 1000;
+      }
+      if (machine.exit_requested()) {
+        postMessage({ type: "exit" });
+        return;
+      }
+      clock = setTimeout(tick, Math.max(0, 1000 / 60 - (performance.now() - start)));
+    } catch (error) { fail(error); }
+  };
+  tick();
+}
+
+function fail(error) {
+  clearTimeout(clock);
+  postMessage({ type: "error", message: error.message || String(error) });
+}
+
+self.onmessage = ({ data: m }) => {
+  try {
+    if (m.type === "boot") { boot(m).catch(fail); return; }
+    if (!machine) return;
+    switch (m.type) {
+      case "rendered": dirty = false; break;
+      case "key":
+        if (m.down) machine.key_down(m.code, m.key, m.altGraph);
+        else machine.key_up(m.code);
+        break;
+      case "move": machine.mouse_move(m.x * (machine.screen_width() - 1), m.y * (machine.screen_height() - 1)); break;
+      case "relative": machine.mouse_move_by(m.x, m.y); break;
+      case "button": machine.mouse_button(m.button, m.down); break;
+      case "release": machine.release_input(); break;
+      case "pause": machine.set_paused(m.paused); break;
+      case "cycles": machine.set_cycles(m.value); break;
+      case "refresh": machine.refresh_remote(m.drive); break;
+      case "text": machine.type_text(m.value); break;
+      case "snapshot": {
+        const state = fromUpper(machine.dir_entries(m.drive));
+        postMessage({ type: "snapshot", id: m.id, state }, state.files.map(f => f.bytes.buffer));
+        break;
+      }
+    }
+  } catch (error) { fail(error); }
+};

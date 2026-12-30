@@ -1,0 +1,23 @@
+DOSBox-R browser engine
+Combined WASM distribution under GPL-3.0-or-later
+
+The DOSBox-R adapter and Rust-DOS sources are GPL-2.0-or-later.
+The linked program includes Apache-2.0 libraries. As described in the
+upstream THIRD-PARTY-NOTICES, the combined program is distributed under
+GPL-3.0-or-later. Section 9 contains the GPL version 3 text. Individual
+dependencies retain their respective licenses.
+
+This module adapts Rust-DOS v1.11.1 by dividebysandwich and contributors.
+https://github.com/dividebysandwich/rust-dos/tree/9ba5e6bcaaad6ab15ffea24d284f7bc8ae597a83
+
+DOSBox-R changes, 2026-12-30
+  * Added a remote, versioned, range-reading host filesystem below the
+    existing copy-on-write drive and a read-only mounting option.
+  * Marked remote volumes as large to prevent recursive free-space scans.
+  * Added explicit VM cache invalidation and fixed CPU speed controls.
+  * Disabled the bundled Gravis patches and MIDI files.
+
+See LICENSE and THIRD-PARTY-NOTICES for licensing terms and credits.
+The source archive dosbox-r-core-source.tar.gz includes the Rust-DOS
+build inputs, locked dependency manifest, DOSBox-R modifications and build
+script. Extract it in an empty folder and follow core/README.md.

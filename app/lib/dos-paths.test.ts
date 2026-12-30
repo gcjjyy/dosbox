@@ -45,3 +45,28 @@ describe("resolveSafe", () => {
     expect(() => resolveSafe("FOO//BAR")).toThrow(PathEscapeError);
   });
 });
+
+it.runIf(process.platform === "linux")("pins an in-flight parent and refuses replacement symlinks", async () => {
+  const { withDosPath, DOS_ROOT } = await importFresh();
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "dosbox-target-"));
+  const original = path.join(DOS_ROOT, "GAME");
+  const moved = path.join(DOS_ROOT, "MOVED");
+  await fs.mkdir(original);
+  try {
+    await fs.writeFile(path.join(original, "LEVEL"), "inside");
+    await fs.writeFile(path.join(outside, "LEVEL"), "outside");
+    await withDosPath("GAME/LEVEL", false, async (file) => {
+      await fs.rename(original, moved);
+      await fs.symlink(outside, original);
+      expect(await fs.readFile(file, "utf8")).toBe("inside");
+      await fs.writeFile(file, "updated");
+    });
+    await expect(withDosPath("GAME/LEVEL", true, (file) => fs.readFile(file))).rejects.toThrow();
+    expect(await fs.readFile(path.join(outside, "LEVEL"), "utf8")).toBe("outside");
+    expect(await fs.readFile(path.join(moved, "LEVEL"), "utf8")).toBe("updated");
+  } finally {
+    await fs.rm(original, { force: true });
+    await fs.rm(moved, { recursive: true, force: true });
+    await fs.rm(outside, { recursive: true, force: true });
+  }
+});

@@ -1,52 +1,86 @@
 import type { Route } from "./+types/api.save";
 import yauzl from "yauzl";
+import { z } from "zod";
 import { requireAdmin } from "../lib/auth.server";
 import { assertSameOrigin } from "../lib/origin";
 import { applyChanges, type WriteEntry } from "../lib/apply-changes";
-import { rebuildBundle } from "../lib/bundle";
+import { validatePath } from "../lib/dos-paths";
 import { toErrorResponse, InvalidPayload, PayloadTooLarge } from "../lib/errors";
 
 const MAX_FILES = 2_000;
-const MAX_FILE_BYTES = 64 * 1024 * 1024; // 64 MB per entry
-const MAX_TOTAL_BYTES = 256 * 1024 * 1024; // 256 MB upload cap
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+const MANIFEST = ".dosbox-r.json";
+const overlaySchema = z.object({
+  deleted: z.array(z.string()),
+  directories: z.array(z.string()),
+});
 
+// ZIPs contain only overlay files. Legacy saves have no manifest.
 function unzipEntries(buf: Buffer): Promise<WriteEntry[]> {
   return new Promise((resolve, reject) => {
-    yauzl.fromBuffer(buf, { lazyEntries: true }, (err, zip) => {
-      if (err || !zip) return reject(err ?? new Error("unzip failed"));
+    yauzl.fromBuffer(buf, { lazyEntries: true, validateEntrySizes: true }, (err, zip) => {
+      if (err || !zip) return reject(new InvalidPayload("invalid save archive"));
+      const fail = (error: Error = new InvalidPayload("invalid save archive")) => {
+        zip.close();
+        reject(error);
+      };
       const out: WriteEntry[] = [];
-      zip.on("entry", (entry) => {
-        if (/\/$/.test(entry.fileName)) {
-          // directory entry — skip; applyChanges creates dirs as needed
+      let total = 0;
+      zip.on("entry", (entry: yauzl.Entry) => {
+        total += entry.uncompressedSize;
+        if (entry.uncompressedSize > MAX_FILE_BYTES || total > MAX_TOTAL_BYTES || zip.entryCount > MAX_FILES + 1) {
+          return fail(new PayloadTooLarge("expanded save exceeds the upload limit"));
+        }
+        if (entry.fileName.endsWith("/")) {
           zip.readEntry();
           return;
         }
-        if (entry.uncompressedSize > MAX_FILE_BYTES) {
-          zip.close();
-          reject(new PayloadTooLarge(`entry ${entry.fileName} exceeds ${MAX_FILE_BYTES} bytes`));
-          return;
-        }
-        if (out.length >= MAX_FILES) {
-          zip.close();
-          reject(new PayloadTooLarge(`too many entries (max ${MAX_FILES})`));
-          return;
-        }
         zip.openReadStream(entry, (rsErr, rs) => {
-          if (rsErr || !rs) return reject(rsErr ?? new Error("entry stream failed"));
+          if (rsErr || !rs) return fail();
           const chunks: Buffer[] = [];
           rs.on("data", (c) => chunks.push(c));
           rs.on("end", () => {
-            out.push({ path: entry.fileName, bytes: new Uint8Array(Buffer.concat(chunks)) });
+            out.push({ path: entry.fileName, bytes: Buffer.concat(chunks) });
             zip.readEntry();
           });
-          rs.on("error", reject);
+          rs.on("error", () => fail());
         });
       });
-      zip.on("end", () => resolve(out));
-      zip.on("error", reject);
+      zip.on("end", () => {
+        zip.close();
+        resolve(out);
+      });
+      zip.on("error", () => fail());
       zip.readEntry();
     });
   });
+}
+
+function parseOverlay(entries: WriteEntry[]) {
+  const writes = entries.filter((e) => e.path !== MANIFEST);
+  const metadata = entries.find((e) => e.path === MANIFEST);
+  let overlay: z.infer<typeof overlaySchema> = { directories: [], deleted: [] };
+  if (metadata) {
+    if (entries.length !== writes.length + 1 || metadata.bytes.length > 1024 * 1024) {
+      throw new InvalidPayload("invalid overlay metadata");
+    }
+    try {
+      const json = new TextDecoder("utf-8", { fatal: true }).decode(metadata.bytes);
+      overlay = overlaySchema.parse(JSON.parse(json));
+    } catch {
+      throw new InvalidPayload("invalid overlay metadata");
+    }
+  }
+
+  const names = [...writes.map((w) => w.path), ...overlay.directories, ...overlay.deleted];
+  if (names.length > MAX_FILES) throw new PayloadTooLarge("too many save entries");
+  // A case-only rename could delete the destination on a case-insensitive volume.
+  if (new Set(names.map(name => name.toLowerCase())).size !== names.length) {
+    throw new InvalidPayload("duplicate or case-conflicting save path");
+  }
+  for (const name of names) validatePath(name);
+  return { writes, deletes: overlay.deleted, directories: overlay.directories };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -54,41 +88,24 @@ export async function action({ request }: Route.ActionArgs) {
     assertSameOrigin(request);
     await requireAdmin(request);
 
-    // ci.persist() returns a zip of the changed C: drive files; the client
-    // POSTs those bytes as application/octet-stream. We apply entry-by-entry.
-    const ct = request.headers.get("content-type") ?? "";
-    if (!ct.includes("application/octet-stream") && !ct.includes("application/zip")) {
+    if (request.method !== "POST") return loader();
+    const ct = request.headers.get("content-type")?.split(";")[0];
+    if (ct !== "application/octet-stream" && ct !== "application/zip") {
       throw new InvalidPayload("expected application/octet-stream");
     }
-
+    if (Number(request.headers.get("content-length")) > MAX_TOTAL_BYTES) {
+      throw new PayloadTooLarge("save exceeds the upload limit");
+    }
     const buf = Buffer.from(await request.arrayBuffer());
-    if (buf.byteLength > MAX_TOTAL_BYTES) {
-      throw new PayloadTooLarge(`upload exceeds ${MAX_TOTAL_BYTES} bytes`);
-    }
-    if (buf.byteLength === 0) {
-      // empty persist — no changes
-      return Response.json({ applied: [], failed: [] }, { status: 200 });
-    }
-
-    const writes = await unzipEntries(buf);
-
-    const result = await applyChanges({ writes, deletes: [] });
-
-    if (result.applied.length > 0) {
-      try {
-        await rebuildBundle();
-      } catch (err) {
-        console.error("[save] bundle rebuild failed; bundle may be stale:", err);
-      }
-    }
-    console.log(`[save] applied=${result.applied.length} failed=${result.failed.length}`);
-
-    return Response.json(result, { status: 200 });
+    if (buf.byteLength > MAX_TOTAL_BYTES) throw new PayloadTooLarge("save exceeds the upload limit");
+    if (buf.byteLength === 0) return Response.json({ applied: [], failed: [] });
+    const overlay = parseOverlay(await unzipEntries(buf));
+    return Response.json(await applyChanges(overlay));
   } catch (err) {
     return toErrorResponse(err);
   }
 }
 
 export function loader() {
-  return new Response("method not allowed", { status: 405 });
+  return new Response("method not allowed", { status: 405, headers: { Allow: "POST" } });
 }

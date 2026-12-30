@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Volume2 } from "lucide-react";
 import type { Route } from "./+types/_index";
 import { getSession } from "../lib/auth.server";
-import { bundleVersionFromEtag, getBundleEtag, getDosboxConfEtag } from "../lib/bundle";
+import { configVersionFromEtag, getDosboxConfEtag } from "../lib/dos-config";
 import { DosFrame, type CommandInterface, type DosEmulator } from "../components/DosFrame";
 import { Toolbar } from "../components/Toolbar";
 import { LoginModal } from "../components/LoginModal";
@@ -14,10 +14,11 @@ import { OptionsDialog } from "../components/OptionsDialog";
 import { useVirtualKeyboard } from "../lib/use-virtual-keyboard";
 import { useVisualViewportCssVars } from "../lib/use-visual-viewport";
 import { useUserState } from "../lib/use-user-state";
-import { clearUserState, writeUserState } from "../lib/user-state";
+import { clearUserState, hasUserState, writeUserState } from "../lib/user-state";
+import { readOverlay } from "../lib/dos-overlay";
 import { saveToServer } from "../lib/save";
 import { useOptions } from "../lib/use-options";
-import { CYCLES_STEP, CYCLES_MAX, CYCLES_MIN, clampCycles, cyclesReplay } from "../lib/cpu-cycles";
+import { CYCLES_STEP, CYCLES_MAX, CYCLES_MIN, clampCycles } from "../lib/cpu-cycles";
 import { audioPromptRequired } from "../lib/audio-session";
 import { useAudioSessionState } from "../lib/use-audio-session-state";
 import { runAudioUnlockAttempt } from "../lib/audio-unlock-action";
@@ -29,11 +30,10 @@ export function meta(_: Route.MetaArgs) {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const session = await getSession(request);
-  const bundleVersion = bundleVersionFromEtag(await getBundleEtag());
-  const configVersion = bundleVersionFromEtag(getDosboxConfEtag());
+  const configVersion = configVersionFromEtag(getDosboxConfEtag());
   return {
     isAdmin: Boolean(session.get("isAdmin")),
-    bundleUrl: `/dos.zip?v=${encodeURIComponent(bundleVersion)}`,
+    driveUrl: "/api/dos/fs",
     configUrl: `/dosbox.conf?v=${encodeURIComponent(configVersion)}`,
   };
 }
@@ -59,7 +59,6 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const [options, setOption, optionsReady] = useOptions();
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  const cyclesAppliedRef = useRef(false);
   const resolution = resolutionById(options.resolutionId);
   const [vkbVisible, toggleVkb] = useVirtualKeyboard();
   const [hasUserStateValue, refreshHasUserState] = useUserState();
@@ -67,19 +66,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const onReady = useCallback((ci: CommandInterface) => {
     ciRef.current = ci;
     setEmulatorReady(true);
-    // Restore the saved cycles value by replaying cycleup/down from the baked
-    // default (the shared bundle can't be re-baked per user). Runs once.
-    //
-    // DosFrame mounts only after useOptions has attempted localStorage
-    // hydration, so this sees the user's saved cycles/resolution defaults.
-    if (!cyclesAppliedRef.current) {
-      cyclesAppliedRef.current = true;
-      const { dir, count } = cyclesReplay(optionsRef.current.cycles);
-      for (let i = 0; i < count; i++) {
-        if (dir === "up") emulatorRef.current?.cyclesUp();
-        else emulatorRef.current?.cyclesDown();
-      }
-    }
+    emulatorRef.current?.setCycles(optionsRef.current.cycles);
   }, []);
 
   const onEmulator = useCallback((emu: DosEmulator | null) => {
@@ -140,14 +127,14 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const onCyclesUp = useCallback(() => {
     const cur = optionsRef.current.cycles;
     if (cur >= CYCLES_MAX) return;
-    emulatorRef.current?.cyclesUp();
+    emulatorRef.current?.setCycles(clampCycles(cur + CYCLES_STEP));
     setOption("cycles", clampCycles(cur + CYCLES_STEP));
   }, [setOption]);
 
   const onCyclesDown = useCallback(() => {
     const cur = optionsRef.current.cycles;
     if (cur <= CYCLES_MIN) return;
-    emulatorRef.current?.cyclesDown();
+    emulatorRef.current?.setCycles(clampCycles(cur - CYCLES_STEP));
     setOption("cycles", clampCycles(cur - CYCLES_STEP));
   }, [setOption]);
 
@@ -163,6 +150,19 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         setStatus("변경 없음");
         return;
       }
+      const { files, directories, deleted } = readOverlay(bytes);
+      const changes = [
+        ...deleted.map(path => `삭제  ${path}`),
+        ...files.map(file => `쓰기  ${file.path}`),
+        ...directories.map(path => `폴더  ${path}`),
+      ];
+      const summary = `파일 ${files.length}개 쓰기, 폴더 ${directories.length}개 생성, ${deleted.length}개 삭제`;
+      if (!window.confirm([
+        "이 브라우저에 저장해 둔 변경까지 공용 드라이브에 반영합니다.",
+        "서버에서 갱신된 파일도 덮어쓸 수 있습니다. 계속할까요?",
+        summary, "", ...changes.slice(0, 16),
+        ...(changes.length > 16 ? [`외 ${changes.length - 16}개`] : []),
+      ].join("\n"))) return;
       const result = await saveToServer(bytes);
       if (result.applied.length === 0 && result.failed.length === 0) {
         setStatus("변경 없음");
@@ -177,41 +177,61 @@ export default function Index({ loaderData }: Route.ComponentProps) {
     }
   }, []);
 
-  const onUserSave = useCallback(async () => {
+  // Serialize saves and resets. A reset must always win over an earlier
+  // snapshot that is still being compressed or written to browser storage.
+  const saveQueue = useRef(Promise.resolve());
+  const resetting = useRef(false);
+  const restoreFailed = useRef(false);
+  const onRestoreError = useCallback(() => {
+    restoreFailed.current = true;
+    setStatus("저장 데이터를 불러오지 못했습니다. 원본 보호를 위해 브라우저 저장을 중지했습니다.");
+  }, []);
+  const saveLocally = useCallback((automatic: boolean) => {
     const ci = ciRef.current;
-    if (!ci) return;
-    setSavingUserState(true);
-    setStatus(null);
-    try {
-      const persisted = await ci.persist(true);
-      const bytes = persisted instanceof Uint8Array ? persisted : null;
-      if (!bytes || bytes.length === 0) {
-        setStatus("변경 없음");
-        return;
-      }
-      if (bytes.length > 3_500_000) {
-        setStatus(`저장 실패: 용량 초과 (${(bytes.length / 1024 / 1024).toFixed(1)}MB)`);
-        return;
-      }
-      try {
-        writeUserState(bytes);
-      } catch (err) {
-        setStatus(err instanceof Error ? `저장 실패: ${err.message}` : "저장 실패");
-        return;
+    if (!ci || resetting.current) return;
+    if (restoreFailed.current) {
+      setStatus("기존 저장 데이터를 보호하고 있습니다. 새로고침 후 다시 시도해 주세요.");
+      return;
+    }
+    if (!automatic) {
+      setSavingUserState(true);
+      setStatus(null);
+    }
+    saveQueue.current = saveQueue.current.then(async () => {
+      if (ci !== ciRef.current || resetting.current) return;
+      const bytes = await ci.persist(true);
+      if (ci !== ciRef.current || resetting.current) return;
+      if (!(bytes instanceof Uint8Array) || !bytes.length) {
+        // The user may have deleted the last overlay-only file.
+        if (await hasUserState()) await clearUserState();
+        if (!automatic) setStatus("변경 없음");
+      } else {
+        await writeUserState(bytes);
+        if (!automatic) setStatus(`저장됨 (${Math.ceil(bytes.length / 1024)}KB)`);
       }
       refreshHasUserState();
-      setStatus(`저장됨 (${(bytes.length / 1024).toFixed(0)}KB)`);
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingUserState(false);
-    }
+    }).catch(err => {
+      setStatus(`저장 실패: ${err instanceof Error ? err.message : String(err)}`);
+    }).finally(() => {
+      if (!automatic) setSavingUserState(false);
+    });
   }, [refreshHasUserState]);
 
-  const onUserDelete = useCallback(() => {
+  const onDriveChange = useCallback(() => {
+    if (optionsRef.current.autoSave) saveLocally(true);
+  }, [saveLocally]);
+
+  const onUserDelete = useCallback(async () => {
     if (!window.confirm("저장된 상태를 삭제하고 처음부터 시작합니다. 진행할까요?")) return;
-    clearUserState();
-    window.location.reload();
+    resetting.current = true;
+    try {
+      await saveQueue.current;
+      await clearUserState();
+      window.location.reload();
+    } catch (error) {
+      resetting.current = false;
+      setStatus(`삭제 실패: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }, []);
 
   const logout = useCallback(async () => {
@@ -229,7 +249,7 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         onOptionsClick={() => setShowOptions(true)}
         savingUserState={savingUserState}
         hasUserState={hasUserStateValue}
-        onUserSave={onUserSave}
+        onUserSave={() => saveLocally(false)}
         onUserDelete={onUserDelete}
         onLoginClick={() => setShowLogin(true)}
         onLogout={logout}
@@ -240,9 +260,11 @@ export default function Index({ loaderData }: Route.ComponentProps) {
       <main className="app-main">
         {optionsReady && (
           <DosFrame
-            bundleUrl={loaderData.bundleUrl}
+            driveUrl={loaderData.driveUrl}
             configUrl={loaderData.configUrl}
             onReady={onReady}
+            onDriveChange={onDriveChange}
+            onRestoreError={onRestoreError}
             onEmulator={onEmulator}
             onAudioState={onAudioState}
             onAudioError={onAudioError}
@@ -289,6 +311,9 @@ export default function Index({ loaderData }: Route.ComponentProps) {
           onClose={() => setShowOptions(false)}
           resolutionId={options.resolutionId}
           onResolutionChange={(id) => setOption("resolutionId", id)}
+          autoSave={options.autoSave}
+          onAutoSaveChange={(value) => setOption("autoSave", value)}
+          onRefreshDrive={() => emulatorRef.current?.refreshDrive()}
           cycles={options.cycles}
           onCyclesUp={onCyclesUp}
           onCyclesDown={onCyclesDown}

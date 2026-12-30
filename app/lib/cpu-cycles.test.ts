@@ -5,7 +5,6 @@ import {
   CYCLES_MIN,
   CYCLES_MAX,
   clampCycles,
-  cyclesReplay,
 } from "./cpu-cycles";
 
 describe("cpu-cycles", () => {
@@ -25,12 +24,5 @@ describe("cpu-cycles", () => {
   it("rounds and falls back to default on NaN", () => {
     expect(clampCycles(8000.7)).toBe(8001);
     expect(clampCycles(Number.NaN)).toBe(DEFAULT_CYCLES);
-  });
-
-  it("computes boot replay direction + step count vs the default", () => {
-    expect(cyclesReplay(10000)).toEqual({ dir: "up", count: 0 });
-    expect(cyclesReplay(20000)).toEqual({ dir: "up", count: 10 });
-    expect(cyclesReplay(6000)).toEqual({ dir: "down", count: 4 });
-    expect(cyclesReplay(0)).toEqual({ dir: "down", count: 7 });
   });
 });

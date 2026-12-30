@@ -1,5 +1,5 @@
 import type { Route } from "./+types/dosbox.conf";
-import { DOSBOX_CONF, getDosboxConfEtag } from "../lib/bundle";
+import { DOSBOX_CONF, getDosboxConfEtag } from "../lib/dos-config";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const etag = getDosboxConfEtag();

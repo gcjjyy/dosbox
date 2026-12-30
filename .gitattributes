@@ -1,0 +1,2 @@
+# Preserve the upstream notice file verbatim.
+public/dosbox-r/THIRD-PARTY-NOTICES -whitespace

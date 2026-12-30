@@ -6,7 +6,7 @@ describe("DosFrame audio unlock overlay", () => {
   it("renders the touch-bypass marker around the unlock button and descendants", () => {
     const html = renderToStaticMarkup(
       <DosFrame
-        bundleUrl="/dos.zip"
+        driveUrl="/api/dos/fs"
         configUrl="/dosbox.conf"
         onReady={() => undefined}
         canvasOverlay={(
