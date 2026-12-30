@@ -1,4 +1,4 @@
-import { DosboxR, type Overlay } from "../vendor/dosbox-r/index.js";
+import { DosboxR, type Overlay, type MediaDrive } from "../vendor/dosbox-r/index.js";
 import { engineId } from "../vendor/dosbox-r/version";
 import { writeOverlay } from "./dos-overlay";
 import { audioSession } from "./audio-session";
@@ -560,6 +560,21 @@ export class DosEmulator {
 
   setCycles(value: number): void { this.vm?.setCycles(value); }
   refreshDrive(): void { this.vm?.refresh("C"); }
+
+  async mountMedia(drive: MediaDrive, file: File) {
+    if (!this.vm || this.exiting) throw new Error("에뮬레이터가 준비되지 않았습니다.");
+    return this.vm.mountMedia(drive, file);
+  }
+
+  async ejectMedia(drive: MediaDrive) {
+    if (!this.vm || this.exiting) throw new Error("에뮬레이터가 준비되지 않았습니다.");
+    await this.vm.ejectMedia(drive);
+  }
+
+  async exportFloppy(drive: "A" | "B") {
+    if (!this.vm || this.exiting) throw new Error("에뮬레이터가 준비되지 않았습니다.");
+    return this.vm.exportFloppy(drive);
+  }
 
   get commandInterface(): CommandInterface | null { return this.ci; }
 

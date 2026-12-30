@@ -60,7 +60,10 @@ test("migrates a guest save, auto-saves on change and publishes only with admin 
     localStorage.setItem("dosbox-user-state", data);
   }, Buffer.from(save).toString("base64"));
   const ready = async () => {
-    await page.locator('.boot-overlay[aria-hidden="true"]').waitFor({ state: "attached" });
+    await page.locator('button[aria-label="디스크 이미지 관리"]:enabled').waitFor();
+    await page.waitForFunction(() => document.querySelector("canvas")?.width > 400);
+    assert.equal(await page.title(), "DOSBOX-R");
+    assert.equal(await page.locator(".boot-overlay").count(), 0);
     await page.locator("canvas").focus();
   };
   const button = name => page.getByRole("button", { name, exact: true });

@@ -7,7 +7,7 @@ const src = resolve(process.argv[2] ?? "../dosbox-r/dist");
 const root = resolve("public/dosbox-r");
 const sdk = resolve("app/vendor/dosbox-r");
 const names = [
-  "index.js", "index.d.ts", "worker.js", "overlay.js", "config.js",
+  "index.js", "index.d.ts", "worker.js", "overlay.js", "config.js", "media.js", "imz.js",
   "rust_dos_web.js", "rust_dos_web_bg.wasm", "LICENSE", "THIRD-PARTY-NOTICES",
   "SOURCE.txt", "dosbox-r-core-source.tar.gz",
 ];

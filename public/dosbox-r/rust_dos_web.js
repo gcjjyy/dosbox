@@ -581,6 +581,22 @@ export class Machine {
         }
     }
     /**
+     * Install a local ISO in D: on a running machine. The synchronous
+     * callback returns exactly length bytes at the supplied byte offset.
+     * @param {number} drive
+     * @param {string} name
+     * @param {number} size
+     * @param {Function} read
+     */
+    mount_local_iso(drive, name, size, read) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.machine_mount_local_iso(this.__wbg_ptr, drive, ptr0, len0, size, read);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * DOSBox-R 2026-12-30. Mount a live remote drive without building an
      * index. Network callbacks must run on the emulator worker. Keep the
      * original overlay API so changing the base needs no save migration.
@@ -1512,6 +1528,10 @@ function __wbg_get_imports() {
         },
         __wbg_call_01721c8c75200a10: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
             const ret = arg0.call(arg1, arg2, arg3, arg4, arg5);
+            return ret;
+        }, arguments); },
+        __wbg_call_1875a20c43a36133: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = arg0.call(arg1, arg2, arg3);
             return ret;
         }, arguments); },
         __wbg_call_187d372bd5fdd4aa: function() { return handleError(function (arg0, arg1, arg2) {

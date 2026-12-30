@@ -78,172 +78,17 @@ html { color-scheme: dark; }
   overflow: hidden;
 }
 
-/* ── Boot overlay ─────────────────────────────────────────────────── */
-
-.boot-overlay {
-  background:
-    radial-gradient(ellipse 60% 50% at 50% 45%, var(--color-navy-bg-lift) 0%, var(--color-navy-bg) 70%),
-    var(--color-navy-bg);
-  animation: boot-in 360ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-.boot-overlay--out {
-  animation: boot-out 280ms cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-@keyframes boot-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-@keyframes boot-out {
-  from { opacity: 1; }
-  to   { opacity: 0; }
-}
-
-/* ── Stack ──────────────────────────────────────────────────────── */
-
-.boot-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 22px;
-}
-.boot-text {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  text-align: center;
-}
-
-/* ── Icon ────────────────────────────────────────────────────────── */
-
-.boot-icon {
-  width: 64px;
-  height: 64px;
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--color-navy-accent) 50%, transparent));
-  animation: boot-icon-pulse 2.2s ease-in-out infinite;
-}
-@keyframes boot-icon-pulse {
-  0%, 100% { opacity: 0.85; transform: translateY(0); }
-  50%      { opacity: 1;    transform: translateY(-1px); }
-}
-
-/* ── Linear progress ─────────────────────────────────────────────── */
-
-.boot-progress {
-  display: flex;
-  align-items: center;
-  width: 320px;
-}
-.boot-progress__track {
-  position: relative;
-  flex: 1;
-  height: 22px;
-  background:
-    repeating-linear-gradient(
-      135deg,
-      var(--color-navy-line) 0 8px,
-      color-mix(in srgb, var(--color-navy-line) 60%, transparent) 8px 16px
-    );
-  border: 1px solid color-mix(in srgb, var(--color-navy-line) 80%, transparent);
-  border-radius: 4px;
-  overflow: hidden;
-}
-.boot-progress__fill {
-  height: 100%;
-  background:
-    repeating-linear-gradient(
-      135deg,
-      var(--color-navy-accent) 0 8px,
-      color-mix(in srgb, var(--color-navy-accent) 70%, #0a0f1f) 8px 16px
-    );
-  background-size: 22.6px 22.6px;
-  animation: boot-progress-stripes 1.2s linear infinite;
-  /* No width transition: the fill must match the % readout exactly. A
-     transition makes the bar lag behind the (un-transitioned) text whenever
-     progress jumps — e.g. a warm-cache download leaping 5%→99% — so the bar
-     looked stuck mid-track while the text already read 99%. Streaming byte
-     callbacks arrive often enough to stay smooth without it. */
-  box-shadow: 0 0 12px color-mix(in srgb, var(--color-navy-accent) 60%, transparent);
-}
-@keyframes boot-progress-stripes {
-  from { background-position: 0 0; }
-  to   { background-position: 22.6px 0; }
-}
-.boot-progress__pct {
+.dos-error {
   position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--color-navy-text);
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  z-index: 1;
-  pointer-events: none;
+  inset: auto 12px 12px;
+  padding: 10px;
+  border-radius: 6px;
+  color: #ffaaa7;
+  background: var(--color-navy-bg-lift);
+  font: 13px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
 }
-
-/* ── Typography ──────────────────────────────────────────────────── */
-
-.boot-wordmark {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 1px;
-  user-select: none;
-}
-.boot-wordmark__name {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.18em;
-  color: var(--color-navy-text);
-}
-.boot-wordmark__cursor {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-navy-accent);
-  animation: brand-blink 1.08s steps(1, end) infinite;
-}
-.boot-status {
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 400;
-  letter-spacing: 0.01em;
-  color: var(--color-navy-muted);
-  /* Smooth fade as the phase label changes (keyed on phase). */
-  animation: boot-status-in 320ms ease-out both;
-}
-@keyframes boot-status-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-/* ── Footer ──────────────────────────────────────────────────────── */
-
-.boot-footer {
-  position: absolute;
-  right: 24px;
-  bottom: 20px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  color: var(--color-navy-muted);
-  opacity: 0.7;
-}
-.boot-footer__dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-navy-accent);
-}
+.toolbar__logo { margin-right: 7px; align-self: center; border-radius: 4px; }
 
 /* ── Toolbar ─────────────────────────────────────────────────────── */
 
@@ -1107,7 +952,7 @@ html { color-scheme: dark; }
   .toolbar__right { gap: 6px; }
   .toolbar__sep { display: none; }
   .toolbar__brand-name {
-    letter-spacing: 0.16em;
+    letter-spacing: 0.1em;
     font-size: 11.5px;
   }
   .toolbar__brand-cursor { font-size: 11.5px; }
@@ -1130,11 +975,62 @@ html { color-scheme: dark; }
     align-items: baseline;
     line-height: 1;
   }
-  .toolbar__brand-dot { display: none; }
+  .toolbar__brand-dot, .toolbar__logo { display: none; }
   .toolbar__brand-version {
     grid-column: 1 / -1;
     margin: 2px 0 0;
     font-size: 8px;
   }
   .toolbar__icon { width: 24px; height: 24px; }
+}
+
+.media-dialog {
+  margin: auto;
+  width: min(440px, calc(100% - 24px));
+  color: var(--color-navy-text);
+  overflow-wrap: anywhere;
+}
+.media-dialog::backdrop {
+  background: rgb(5 9 18 / 65%);
+  backdrop-filter: blur(3px);
+}
+.media-intro, .media-help, .media-error {
+  color: var(--color-navy-muted);
+  font-size: 12px;
+  line-height: 1.65;
+  word-break: keep-all;
+  margin-top: 12px;
+}
+.media-intro { margin-bottom: 8px; }
+.media-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-navy-line);
+  color: var(--color-navy-accent);
+}
+.media-info { flex: 1; min-width: 0; font-size: 11px; color: var(--color-navy-muted); }
+.media-info h3 { color: var(--color-navy-text); font-size: 14px; font-weight: 600; }
+.media-file { color: #85bcff; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.media-controls, .media-controls button { display: inline-flex; align-items: center; gap: 6px; }
+.media-controls button {
+  min-height: 34px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--color-navy-text);
+  border: 1px solid var(--color-navy-line);
+  cursor: pointer;
+}
+.media-controls button:hover { border-color: var(--color-navy-accent); }
+.media-controls button:disabled { opacity: .5; cursor: progress; }
+.media-controls .media-insert { background: var(--color-navy-accent); color: #050912; font-weight: 600; }
+.media-error { color: #ffaaa7; }
+@media (max-width: 410px) {
+  .media-row { gap: 8px; }
+  .media-row > svg { display: none; }
+  .media-controls button { padding: 0 7px; }
+  .toolbar:has(.toolbar__right > :nth-child(10)) .toolbar__brand { display: none; }
+  .toolbar:has(.toolbar__right > :nth-child(10)) .toolbar__right { width: 100%; justify-content: space-around; }
 }

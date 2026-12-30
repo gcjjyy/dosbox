@@ -1,5 +1,6 @@
 import {
   Keyboard,
+  Disc3,
   Settings,
   Trash2,
   Save,
@@ -19,6 +20,9 @@ export interface ToolbarProps {
   vkbVisible: boolean;
   onVkbToggle: () => void;
   onOptionsClick: () => void;
+  onMediaClick: () => void;
+  mediaReady: boolean;
+  mediaInserted: boolean;
   // Per-user state save
   savingUserState: boolean;
   hasUserState: boolean;
@@ -67,6 +71,9 @@ export function Toolbar({
   vkbVisible,
   onVkbToggle,
   onOptionsClick,
+  onMediaClick,
+  mediaReady,
+  mediaInserted,
   savingUserState,
   hasUserState,
   onUserSave,
@@ -80,12 +87,23 @@ export function Toolbar({
   return (
     <header className="toolbar">
       <h1 className="toolbar__brand">
-        <span className="toolbar__brand-name">DOSBOX</span>
+        <img className="toolbar__logo" width="24" height="24" src="/favicon-96x96.png?v=r" alt="" />
+        <span className="toolbar__brand-name">DOSBOX-R</span>
         <span className="toolbar__brand-cursor" aria-hidden="true">_</span>
         <span className="toolbar__brand-dot" aria-hidden="true" />
         <span className="toolbar__brand-version">v{version}</span>
       </h1>
       <div className="toolbar__right">
+        <ToolbarButton
+          onClick={onMediaClick}
+          disabled={!mediaReady}
+          className={mediaInserted ? "toolbar__icon--active" : undefined}
+          description="내 기기의 플로피 및 CD 이미지 넣기"
+          aria-label="디스크 이미지 관리"
+          aria-haspopup="dialog"
+        >
+          <Disc3 {...ICON} />
+        </ToolbarButton>
         <ToolbarButton
           onClick={onVkbToggle}
           className={vkbVisible ? "toolbar__icon--active" : undefined}
@@ -97,7 +115,7 @@ export function Toolbar({
         </ToolbarButton>
         <ToolbarButton
           onClick={onOptionsClick}
-          description="화면과 DOSBox 설정"
+          description="화면과 DOSBOX-R 설정"
           aria-label="설정 열기"
         >
           <Settings {...ICON} />

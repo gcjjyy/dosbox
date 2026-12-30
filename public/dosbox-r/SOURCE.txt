@@ -15,6 +15,7 @@ DOSBox-R changes, 2026-12-30
     existing copy-on-write drive and a read-only mounting option.
   * Marked remote volumes as large to prevent recursive free-space scans.
   * Added explicit VM cache invalidation and fixed CPU speed controls.
+  * Added a seekable read-only adapter for local ISO files in D.
   * Disabled the bundled Gravis patches and MIDI files.
 
 See LICENSE and THIRD-PARTY-NOTICES for licensing terms and credits.

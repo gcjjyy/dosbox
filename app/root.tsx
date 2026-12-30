@@ -10,11 +10,11 @@ import type { Route } from "./+types/root";
 import "./app.css";
 
 export const links: Route.LinksFunction = () => [
-  { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
-  { rel: "icon", type: "image/x-icon", href: "/favicon.ico" },
-  { rel: "icon", type: "image/png", sizes: "96x96", href: "/favicon-96x96.png" },
-  { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
-  { rel: "manifest", href: "/site.webmanifest" },
+  { rel: "icon", type: "image/svg+xml", href: "/favicon.svg?v=r" },
+  { rel: "icon", type: "image/x-icon", href: "/favicon.ico?v=r" },
+  { rel: "icon", type: "image/png", sizes: "96x96", href: "/favicon-96x96.png?v=r" },
+  { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png?v=r" },
+  { rel: "manifest", href: "/site.webmanifest?v=r" },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
   { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
   // Geist Sans (display + body) and JetBrains Mono (technical voice).

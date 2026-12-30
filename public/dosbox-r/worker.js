@@ -3,11 +3,13 @@
 import init, { Machine } from "./rust_dos_web.js";
 import { toUpper, fromUpper } from "./overlay.js";
 import { translateConfig } from "./config.js";
+import { localMedia } from "./media.js";
 
 let machine, memory;
 let clock, lastRefresh, nextSave, dirty = false, changed = true;
 const drives = new Map();
 let firstError;
+let mediaQueue = Promise.resolve();
 
 function request(base, path, range) {
   const url = new URL(base);
@@ -103,6 +105,20 @@ self.onmessage = ({ data: m }) => {
     if (m.type === "boot") { boot(m).catch(fail); return; }
     if (!machine) return;
     switch (m.type) {
+      case "media":
+        // Serialize asynchronous decompression with swaps and ejections.
+        // A bad disk must never terminate the running VM.
+        mediaQueue = mediaQueue.then(async () => {
+          try {
+            if (drives.has(m.drive)) throw new Error("Drive in use by a remote folder");
+            const state = await localMedia(machine, Machine, m);
+            postMessage({ type: "media", id: m.id, state },
+              state instanceof Uint8Array ? [state.buffer] : []);
+          } catch (e) {
+            postMessage({ type: "media", id: m.id, error: e.message || String(e) });
+          }
+        });
+        break;
       case "rendered": dirty = false; break;
       case "key":
         if (m.down) machine.key_down(m.code, m.key, m.altGraph);

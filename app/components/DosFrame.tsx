@@ -2,7 +2,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { readOverlay } from "../lib/dos-overlay";
 import { DosEmulator, type CommandInterface } from "../lib/dos-emulator";
-import { BootScreen, type BootPhase } from "./BootScreen";
 import { readUserState } from "../lib/user-state";
 import { containWithin, type Size } from "../lib/viewport-layout";
 import { AUDIO_UNLOCK_TARGET_PROPS } from "../lib/dos-audio-unlock-target";
@@ -47,9 +46,6 @@ function useNarrowViewport(): boolean {
 export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, onReady, onError, onEmulator, onAudioState, onAudioError, width, height, vAlign = "middle", canvasOverlay }: DosFrameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLCanvasElement | null>(null);
-  const [bootVisible, setBootVisible] = useState(true);
-  const [progress, setProgress] = useState(0);
-  const [phase, setPhase] = useState<BootPhase>("wait");
   const [bootMessage, setBootMessage] = useState<string | null>(null);
   const [overlayPos, setOverlayPos] = useState({ left: 16, top: 16 });
   const [stageSize, setStageSize] = useState<Size | null>(null);
@@ -147,7 +143,6 @@ export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, o
     let emulator: DosEmulator | null = null;
     const failBoot = (err: unknown) => {
       if (cancelled) return;
-      setBootVisible(true);
       console.error("[dosframe] boot failed:", err);
       const detail = err instanceof Error ? err.message : String(err);
       setBootMessage(`부팅 실패: ${detail}`);
@@ -155,16 +150,11 @@ export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, o
     };
 
     async function boot() {
-      setBootVisible(true);
       setBootMessage(null);
-      setPhase("wait");
-      setProgress(0.05);
       const response = await fetch(configUrl, { signal: ac.signal });
       if (!response.ok) throw new Error(`config fetch failed: ${response.status}`);
       const config = await response.text();
       if (cancelled || !ref.current) return;
-      setPhase("runtime");
-      setProgress(0.25);
       // A damaged save must never silently overwrite or erase a user's data.
       let restored = false;
       let overlay;
@@ -185,18 +175,8 @@ export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, o
         displayWidth: width,
         displayHeight: height,
         overlay,
-        onRuntimeReady: () => {
-          if (cancelled) return;
-          setProgress(0.85);
-          setPhase("boot");
-        },
         onReady: (ci) => {
           if (!cancelled) onReady(ci);
-        },
-        onFirstFrame: () => {
-          if (cancelled) return;
-          setProgress(1);
-          setBootVisible(false);
         },
         onFrameSize: (frameWidth, frameHeight) => {
           if (cancelled) return;
@@ -247,7 +227,7 @@ export function DosFrame({ driveUrl, configUrl, onDriveChange, onRestoreError, o
           {canvasOverlay}
         </div>
       )}
-      <BootScreen visible={bootVisible} progress={progress} phase={phase} message={bootMessage} />
+      {bootMessage && <p role="alert" className="dos-error">{bootMessage}</p>}
     </div>
   );
 }

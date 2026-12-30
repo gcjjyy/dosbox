@@ -4,6 +4,14 @@ export interface Overlay {
   deleted: string[];
 }
 
+export type MediaDrive = "A" | "B" | "D";
+export interface MountedMedia {
+  drive: MediaDrive;
+  name: string;
+  size: number;
+  readonly: boolean;
+}
+
 export interface Options {
   canvas: HTMLCanvasElement;
   /** Remote hard disks C through Y. C is required. */
@@ -33,5 +41,10 @@ export class DosboxR {
   typeText(text: string): void;
   refresh(drive?: string): void;
   snapshot(drive?: string): Promise<Overlay>;
+  /** A and B accept local IMG/IMZ floppies. D accepts a read-only ISO. */
+  mountMedia(drive: MediaDrive, file: File): Promise<MountedMedia>;
+  ejectMedia(drive: MediaDrive): Promise<void>;
+  /** Return a raw IMG including the floppy's current guest writes. */
+  exportFloppy(drive: "A" | "B"): Promise<Uint8Array>;
   destroy(): void;
 }

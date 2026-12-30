@@ -55,8 +55,10 @@ export class DosboxR {
         }
         case "audio": o.onAudio?.(data.samples); break;
         case "changed": o.onChange?.(letter(data.drive)); break;
+        case "media":
         case "snapshot":
-          this.#pending.get(data.id)?.resolve(data.state);
+          if (data.error) this.#pending.get(data.id)?.reject(new Error(data.error));
+          else this.#pending.get(data.id)?.resolve(data.state);
           this.#pending.delete(data.id);
           break;
         case "exit": o.onExit?.(); break;
@@ -89,15 +91,32 @@ export class DosboxR {
   typeText(value) { this.#worker?.postMessage({ type: "text", value }); }
   refresh(name = "C") { this.#worker?.postMessage({ type: "refresh", drive: driveNumber(name) }); }
 
-  async snapshot(name = "C") {
-    const drive = driveNumber(name);
-    if (!this.#mounted.has(drive) || !this.#worker || this.#start) throw new Error("Drive unavailable");
+  async #request(message) {
+    if (!this.#worker || this.#start) throw new Error("Drive unavailable");
     return new Promise((resolve, reject) => {
       const id = ++this.#sequence;
       this.#pending.set(id, { resolve, reject });
-      this.#worker.postMessage({ type: "snapshot", id, drive });
+      try { this.#worker.postMessage({ ...message, id }); }
+      catch (error) { this.#pending.delete(id); reject(error); }
     });
   }
+
+  async snapshot(name = "C") {
+    const drive = driveNumber(name);
+    if (!this.#mounted.has(drive)) throw new Error("Drive unavailable");
+    return this.#request({ type: "snapshot", drive });
+  }
+
+  async #media(action, name, file) {
+    if (!/^[ABD]$/i.test(name)) throw new Error("Select floppy A or B, or CD-ROM D");
+    const drive = name.toUpperCase().charCodeAt(0) - 65;
+    if (this.#mounted.has(drive)) throw new Error("Drive in use by a remote folder");
+    return this.#request({ type: "media", action, drive, file });
+  }
+
+  mountMedia(name, file) { return this.#media("mount", name, file); }
+  ejectMedia(name) { return this.#media("eject", name); }
+  exportFloppy(name) { return this.#media("export", name); }
 
   destroy(error = new Error("VM stopped")) {
     this.#worker?.terminate();

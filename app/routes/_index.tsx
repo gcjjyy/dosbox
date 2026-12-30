@@ -11,6 +11,7 @@ import { DosFolderDeleteDialog } from "../components/DosFolderDeleteDialog";
 import { VirtualKeyboard } from "../components/VirtualKeyboard";
 import { resolutionById } from "../components/ResolutionPicker";
 import { OptionsDialog } from "../components/OptionsDialog";
+import { MediaDialog, type MediaState } from "../components/MediaDialog";
 import { useVirtualKeyboard } from "../lib/use-virtual-keyboard";
 import { useVisualViewportCssVars } from "../lib/use-visual-viewport";
 import { useUserState } from "../lib/use-user-state";
@@ -25,7 +26,7 @@ import { runAudioUnlockAttempt } from "../lib/audio-unlock-action";
 import { restoreDosFocusAfterOptionsChange } from "../lib/options-dialog-focus";
 
 export function meta(_: Route.MetaArgs) {
-  return [{ title: "DosBox" }];
+  return [{ title: "DOSBOX-R" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -48,6 +49,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [dosFolderDialog, setDosFolderDialog] = useState<"import" | "delete" | null>(null);
   const [showOptions, setShowOptions] = useState(false);
+  const [showMedia, setShowMedia] = useState(false);
+  const [media, setMedia] = useState<MediaState>({});
   const optionsOpenRef = useRef(showOptions);
   const [saving, setSaving] = useState(false);
   const [savingUserState, setSavingUserState] = useState(false);
@@ -75,6 +78,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
     setAudioUnlocking(false);
     setAudioStatus(null);
     if (!emu) {
+      setShowMedia(false);
+      setMedia({});
       ciRef.current = null;
       setEmulatorReady(false);
       setAudioOutputReady(false);
@@ -84,10 +89,10 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   useLayoutEffect(() => {
     optionsOpenRef.current = restoreDosFocusAfterOptionsChange(
       optionsOpenRef.current,
-      showOptions,
+      showOptions || showMedia,
       emulatorRef.current,
     );
-  }, [showOptions]);
+  }, [showOptions, showMedia]);
 
   const onAudioEnable = useCallback(async () => {
     const emu = emulatorRef.current;
@@ -247,6 +252,9 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         vkbVisible={vkbVisible}
         onVkbToggle={toggleVkb}
         onOptionsClick={() => setShowOptions(true)}
+        onMediaClick={() => setShowMedia(true)}
+        mediaReady={emulatorReady}
+        mediaInserted={Object.keys(media).length > 0}
         savingUserState={savingUserState}
         hasUserState={hasUserStateValue}
         onUserSave={() => saveLocally(false)}
@@ -306,6 +314,14 @@ export default function Index({ loaderData }: Route.ComponentProps) {
       )}
       {loaderData.isAdmin && dosFolderDialog === "import" && <ArchiveImportDialog onClose={() => setDosFolderDialog(null)} />}
       {loaderData.isAdmin && dosFolderDialog === "delete" && <DosFolderDeleteDialog onClose={() => setDosFolderDialog(null)} />}
+      {showMedia && emulatorRef.current && (
+        <MediaDialog
+          emulator={emulatorRef.current}
+          media={media}
+          onChange={setMedia}
+          onClose={() => setShowMedia(false)}
+        />
+      )}
       {showOptions && (
         <OptionsDialog
           onClose={() => setShowOptions(false)}

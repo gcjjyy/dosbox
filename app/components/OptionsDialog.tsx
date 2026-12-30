@@ -163,7 +163,7 @@ export function OptionsDialog({
             : "서버 변경 사항은 최대 5초 뒤에 폴더를 다시 열면 표시됩니다."}
         </p>
         <footer className="opt-engine">
-          <span>DOSBox-R</span>
+          <span>DOSBOX-R</span>
           <a href="/dosbox-r/SOURCE.txt" target="_blank" rel="noreferrer">엔진 정보</a>
           <a href="/dosbox-r/dosbox-r-core-source.tar.gz" download>소스 코드</a>
         </footer>
